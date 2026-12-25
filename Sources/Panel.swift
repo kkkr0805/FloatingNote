@@ -1,0 +1,181 @@
+import AppKit
+
+final class NotePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+    override func performClose(_ sender: Any?) { orderOut(sender) }
+    override func cancelOperation(_ sender: Any?) { foldByEscape?() }
+    var beforeInput: (() -> Void)?
+    var handleEscape: (() -> Void)?
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown || event.type == .keyDown { beforeInput?() }
+        if event.type == .keyDown && event.keyCode == 53, let handleEscape,
+            (firstResponder as? ShortcutPage)?.isRecording != true
+        {
+            handleEscape()
+            return
+        }
+        super.sendEvent(event)
+    }
+    var foldByEscape: (() -> Void)?
+    init(rect: NSRect) {
+        super.init(
+            contentRect: rect, styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered,
+            defer: false)
+        title = "浮动便签"
+        isFloatingPanel = true
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        isReleasedWhenClosed = false
+        isRestorable = false
+        level = .floating
+        collectionBehavior = [
+            .canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle,
+        ]
+        hidesOnDeactivate = false
+        becomesKeyOnlyIfNeeded = true
+        minSize = NSSize(width: 306, height: 225)
+        animationBehavior = .none
+        isMovableByWindowBackground = false
+    }
+}
+
+final class NoteController: NSObject, NSWindowDelegate {
+    let panel: NotePanel
+    let editor = Editor()
+    let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 348, height: 366))
+    var surface: NoteSurface!
+    var folded = false
+    var expandedSize: NSSize
+    var changing = false
+    var onFrame: (NSRect) -> Void = { _ in }
+    var overlay: NSView?
+    var onHistory: () -> Void = {}
+    var onMenu: () -> Void = {}
+    var onQuit: () -> Void = {}
+    var clearTip: DispatchWorkItem?
+    var saveError: String?
+    init(rect: NSRect) {
+        panel = NotePanel(rect: rect)
+        expandedSize = rect.size
+        super.init()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.hasHorizontalScroller = false
+        scroll.documentView = editor
+        editor.frame = NSRect(origin: .zero, size: scroll.contentSize)
+        surface = NoteSurface(frame: NSRect(origin: .zero, size: rect.size), editor: scroll) { [weak self] in
+            self?.action($0)
+        }
+        editor.surface = surface
+        panel.contentView = surface
+        panel.delegate = self
+        panel.initialFirstResponder = editor
+        editor.onFold = { [weak self] in self?.action(.fold) }
+        editor.onHide = { [weak self] in self?.hide() }
+        editor.onQuit = { [weak self] in self?.onQuit() }
+        panel.foldByEscape = editor.onFold
+        surface.layoutSubtreeIfNeeded()
+    }
+    func action(_ action: NoteAction) {
+        switch action {
+        case .fold: setFolded(!folded)
+        case .history: onHistory()
+        case .menu: onMenu()
+        case .copy: copyNote()
+        default: editor.format(action)
+        }
+    }
+    func display(_ page: NSView) {
+        if folded { setFolded(false) }
+        panel.makeFirstResponder(nil)
+        editor.isHidden = true
+        overlay?.removeFromSuperview()
+        page.frame = surface.bounds
+        page.autoresizingMask = [.width, .height]
+        surface.addSubview(page)
+        overlay = page
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(nil)
+        panel.handleEscape = { [weak self] in self?.dismissPage() }
+        surface.layoutSubtreeIfNeeded()
+    }
+    func dismissPage() {
+        guard let overlay else { return }
+        panel.handleEscape = nil
+        overlay.removeFromSuperview()
+        self.overlay = nil
+        editor.isHidden = false
+        panel.makeFirstResponder(editor)
+    }
+    func copyNote() {
+        guard !editor.string.isEmpty else {
+            tip("便签还是空的")
+            return
+        }
+        let board = NSPasteboard.general
+        board.clearContents()
+        tip(board.setString(editor.string, forType: .string) ? "已复制 Markdown" : "复制失败")
+    }
+    func tip(_ message: String) {
+        clearTip?.cancel()
+        surface.showStatus(message)
+        let clear = DispatchWorkItem { [weak self] in self?.surface.showStatus(self?.saveError) }
+        clearTip = clear
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: clear)
+    }
+    func setFolded(_ new: Bool) {
+        guard folded != new else { return }
+        let releaseKey = new && panel.isKeyWindow && panel.isVisible
+        changing = true
+        if new {
+            expandedSize = panel.frame.size
+            panel.makeFirstResponder(nil)
+            if releaseKey { panel.orderOut(nil) }
+        }
+        folded = new
+        let size = new ? NSSize(width: 236, height: 46) : expandedSize
+        let f = panel.frame
+        let next = NSRect(
+            x: f.maxX - size.width, y: f.maxY - size.height, width: size.width, height: size.height)
+        panel.minSize = new ? size : NSSize(width: 306, height: 225)
+        panel.maxSize = new ? size : NSSize(width: 10000, height: 10000)
+        let bounds = (panel.screen ?? NSScreen.main)?.visibleFrame
+        panel.setFrame(bounds.map { Self.fit(next, in: $0) } ?? next, display: true)
+        editor.refreshControls()
+        surface.layoutSubtreeIfNeeded()
+        panel.invalidateShadow()
+        if releaseKey { panel.orderFrontRegardless() }
+        changing = false
+        remember()
+    }
+    static func fit(_ rect: NSRect, in screen: NSRect) -> NSRect {
+        let w = min(rect.width, screen.width)
+        let h = min(rect.height, screen.height)
+        return NSRect(
+            x: min(max(rect.minX, screen.minX), screen.maxX - w),
+            y: min(max(rect.minY, screen.minY), screen.maxY - h), width: w, height: h)
+    }
+    func remember() {
+        if changing { return }
+        let f = panel.frame
+        if !folded { expandedSize = f.size }
+        onFrame(
+            NSRect(
+                x: f.maxX - expandedSize.width, y: f.maxY - expandedSize.height,
+                width: expandedSize.width, height: expandedSize.height))
+    }
+    func windowDidMove(_ n: Notification) { remember() }
+    func windowDidResize(_ n: Notification) { remember() }
+    func show() {
+        if folded { setFolded(false) }
+        panel.orderFrontRegardless()
+    }
+    func hide() {
+        dismissPage()
+        panel.makeFirstResponder(nil)
+        panel.orderOut(nil)
+    }
+}
