@@ -9,7 +9,11 @@ struct CommandError: LocalizedError {
 #if !TESTING
     func connect() throws -> CFMessagePort {
         if let port = CFMessagePortCreateRemote(nil, Append.channel) { return port }
-        let command = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+        var capacity: UInt32 = 0
+        _ = _NSGetExecutablePath(nil, &capacity)
+        var path = [CChar](repeating: 0, count: Int(capacity))
+        guard _NSGetExecutablePath(&path, &capacity) == 0 else { throw CommandError("无法定位便签应用。") }
+        let command = URL(fileURLWithPath: String(cString: path)).resolvingSymlinksInPath()
         let url = command.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         guard url.pathExtension == "app",
             Bundle(url: url)?.bundleIdentifier == "io.github.kkkr0805.FloatingNote"
