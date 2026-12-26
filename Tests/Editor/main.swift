@@ -301,4 +301,84 @@ for action in [NoteAction.h1, .bullet, .body, .todo] {
     check(e.currentColors[.row] == .green, "空白行切换格式保留高亮")
 }
 
+
+let prefs = UserDefaults(suiteName: "FloatingNote.Tests.\(UUID())")!
+let sample = NoteController(rect: start, preferences: prefs)
+let panel = sample.panel
+let view = sample.editor
+view.load("- [ ] 便签正文")
+view.setSelectedRange(NSRange(location: 6, length: 2))
+view.applyPaint(.row, .blue)
+view.applyPaint(.ink, .purple)
+let originalPaint = view.paint
+check(panel.appearance == nil, "默认跟随系统")
+sample.setTheme(dark: false)
+let themeButton = sample.surface.subviews.compactMap { $0 as? NSButton }
+    .first { $0.toolTip == "切换到深色" }
+check(themeButton != nil, "浅色便签有切换到深色的按钮")
+themeButton?.performClick(nil)
+check(sample.surface.isDark && themeButton?.toolTip == "切换到浅色", "月亮切换到深色，按钮更新")
+check(NoteController(rect: start, preferences: prefs).surface.isDark, "重开保留深色")
+themeButton?.performClick(nil)
+let reopened = NoteController(rect: start, preferences: prefs)
+check(!reopened.surface.isDark && reopened.panel.appearance != nil, "重开保留手动浅色")
+sample.setTheme(dark: nil)
+check(NoteController(rect: start, preferences: prefs).panel.appearance == nil, "可恢复跟随系统外观")
+check(view.paint == originalPaint && view.selectedRange() == NSRange(location: 6, length: 2),
+      "切换外观不改正文颜色和选区")
+
+func dragWindow(_ point: NSPoint, x: CGFloat, y: CGFloat) {
+    let origin = panel.convertPoint(toScreen: point)
+    func mouse(_ type: NSEvent.EventType, _ amount: CGFloat) {
+        let global = NSPoint(x: origin.x + x * amount, y: origin.y + y * amount)
+        let event = NSEvent.mouseEvent(
+            with: type, location: panel.convertPoint(fromScreen: global), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+            context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        panel.sendEvent(event)
+    }
+    mouse(.leftMouseDown, 0)
+    mouse(.leftMouseDragged, 0.5)
+    mouse(.leftMouseDragged, 1)
+    mouse(.leftMouseUp, 1)
+}
+
+let resizeCases: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
+    (5, 200, 20, 0), (379, 200, -20, 0), (150, 5, 0, 20), (150, 461, 0, -20),
+    (6, 6, 20, 20), (378, 6, -20, 20), (6, 460, 20, -20), (378, 460, -20, -20),
+]
+var remembered = NSRect.zero
+sample.onFrame = { remembered = $0 }
+for (x, y, dx, dy) in resizeCases {
+    panel.setFrame(start, display: false)
+    let point = NSPoint(x: x, y: y)
+    check(sample.border.edge(at: point) != nil, "边角必须有缩放区域")
+    dragWindow(point, x: dx, y: dy)
+    let expectedFrame = NSRect(
+        x: start.minX + max(dx, 0), y: start.minY + max(dy, 0),
+        width: start.width - abs(dx), height: start.height - abs(dy))
+    check(panel.frame == expectedFrame, "从 \(point) 调整大小时保持对边不动")
+    check(remembered == expectedFrame, "拖动后保存新的位置和大小")
+}
+panel.setFrame(start, display: false)
+dragWindow(NSPoint(x: 370, y: 14), x: -350, y: 400)
+let minimum = panel.frame
+check(minimum.size == NotePanel.expandedMinimum, "拖住右下角斜线缩到下限")
+sample.surface.layoutSubtreeIfNeeded()
+for button in sample.surface.subviews.compactMap({ $0 as? NSButton }) where !button.isHidden {
+    let center = NSPoint(x: button.frame.midX, y: button.frame.midY)
+    check(sample.border.edge(at: sample.border.convert(center, from: sample.surface)) == nil,
+          "缩放区不能遮挡 \(button.toolTip ?? "按钮")")
+}
+check(sample.border.edge(at: NSPoint(x: 100, y: 100)) == nil, "正文仍然可点")
+sample.setFolded(true)
+check(sample.border.isHidden && remembered.size == minimum.size, "收起不覆盖展开尺寸")
+sample.setFolded(false)
+check(panel.frame == minimum && !sample.border.isHidden, "展开恢复尺寸和四边缩放")
+let screen = NSRect(x: 0, y: 0, width: 1024, height: 768)
+let edge: ResizeEdge = [.top, .right]
+let big = edge.resize(start, by: NSPoint(x: 2000, y: 2000), minimum: NotePanel.expandedMinimum, screen: screen)
+check(big.origin == start.origin && big.maxX == screen.maxX && big.maxY == screen.maxY,
+      "放大不超出工作区")
+check(view.string == "- [ ] 便签正文" && view.paint == originalPaint, "拖动不改变正文和高亮")
 print("通过 \(count) 项")
