@@ -1,8 +1,8 @@
 import AppKit
 
-enum NoteAction: String { case fold, menu, copy, history, h1, h2, h3, todo, bullet, bold, colors, body }
+enum NoteAction: String { case fold, menu, theme, copy, history, h1, h2, h3, todo, bullet, bold, colors, body }
 
-// MARK: - 配色（全部随系统深浅色变化）
+// MARK: - 配色（跟随便签外观）
 
 private func tone(_ light: UInt32, _ dark: UInt32, _ lightAlpha: CGFloat = 1, _ darkAlpha: CGFloat = 1)
     -> NSColor
@@ -17,10 +17,9 @@ private func tone(_ light: UInt32, _ dark: UInt32, _ lightAlpha: CGFloat = 1, _ 
 }
 
 private struct Palette {
-    let top, bottom, edge, line, text, muted, accent, onAccent, wash, hover, press: NSColor
+    let edge, line, text, muted, accent, onAccent, wash, hover, press: NSColor
 
     static let ink = Palette(
-        top: tone(0xFFFFFF, 0x1F1F27), bottom: tone(0xFBFBFE, 0x1A1A21),
         edge: tone(0x1D1D3A, 0xFFFFFF, 0.16, 0.15), line: tone(0x1D1D3A, 0xFFFFFF, 0.08, 0.08),
         text: tone(0x1D1D26, 0xECECF3), muted: tone(0x686878, 0xA0A0B0),
         accent: tone(0x5350D6, 0x9F9DFF), onAccent: tone(0xFFFFFF, 0x17171F),
@@ -162,6 +161,7 @@ private final class SurfaceButton: NSButton {
 // MARK: - 便签外观
 
 final class NoteSurface: NSView {
+    static let paper = tone(0xFFFFFF, 0x101012)
     private let palette: Palette
     private let editor: NSScrollView
     private let act: (NoteAction) -> Void
@@ -173,6 +173,8 @@ final class NoteSurface: NSView {
     private var toolButtons: [SurfaceButton] = []
     private var foldButton: SurfaceButton!
     private var moreButton: SurfaceButton!
+    private var themeButton: SurfaceButton!
+    var isDark: Bool { effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
 
     private var colorButton: SurfaceButton!
     var colorAnchor: NSView { colorButton }
@@ -210,7 +212,9 @@ final class NoteSurface: NSView {
         let copyButton = make(.copy, "doc.on.doc", "复制 Markdown 全文")
         moreButton = make(.menu, "ellipsis", "更多")
         foldButton = make(.fold, "chevron.up", "收起")
+        themeButton = make(.theme, "moon", "切换到深色")
         headerButtons = [
+            themeButton,
             make(.history, "clock.arrow.circlepath", "完成记录"), copyButton, moreButton, foldButton,
         ]
         colorButton = make(.colors, nil, "文字颜色、文字底色和整行高亮")
@@ -267,8 +271,8 @@ final class NoteSurface: NSView {
         super.layout()
         let w = bounds.width
         let h = bounds.height
-        headerButtons.first?.isHidden = !isOpen
         for (index, button) in headerButtons.reversed().enumerated() {
+            button.isHidden = !isOpen && (button.kind == .history || button.kind == .theme)
             button.frame = NSRect(x: w - 38 - CGFloat(index) * 30, y: 9, width: 28, height: 28)
         }
         editor.isHidden = !isOpen
@@ -289,11 +293,17 @@ final class NoteSurface: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         window?.allowsToolTipsWhenApplicationIsInactive = true
-        refreshBorder()
+        refreshTheme()
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        refreshTheme()
+    }
+
+    func refreshTheme() {
+        themeButton?.symbol = isDark ? "sun.max" : "moon"
+        themeButton?.describe(isDark ? "切换到浅色" : "切换到深色")
         refreshBorder()
         needsDisplay = true
     }
@@ -331,10 +341,8 @@ final class NoteSurface: NSView {
     // MARK: 绘制
 
     override func draw(_ dirtyRect: NSRect) {
-        // 渐变在绘制时按当前深浅色取色。
-        let top = palette.top.usingColorSpace(.sRGB) ?? palette.top
-        let bottom = palette.bottom.usingColorSpace(.sRGB) ?? palette.bottom
-        NSGradient(starting: top, ending: bottom)?.draw(in: bounds, angle: 90)
+        Self.paper.setFill()
+        bounds.fill()
         drawMark(NSRect(x: 18, y: 14.5, width: 17, height: 17))
         drawHeaderText()
         if isOpen { drawFooter() }
@@ -349,20 +357,20 @@ final class NoteSurface: NSView {
     private func drawHeaderText() {
         let centerY = headerHeight / 2
         let left: CGFloat = 43
-        let right = bounds.width - (isOpen ? 134 : 104)
+        let right = bounds.width - (isOpen ? 164 : 104)
         // 临时提示借用标题的位置，不碰正文。
         if let status {
-            let paragraph = NSMutableParagraphStyle()
-            paragraph.lineBreakMode = .byTruncatingTail
+            let width = max(1, right - left)
             let text = NSAttributedString(
                 string: status,
                 attributes: [
-                    .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: palette.accent,
-                    .paragraphStyle: paragraph,
+                    .font: NSFont.systemFont(ofSize: width < 105 ? 11 : 12, weight: .medium),
+                    .foregroundColor: palette.accent,
                 ])
-            let height = ceil(text.size().height)
+            let height = min(headerHeight - 6, ceil(text.boundingRect(
+                with: NSSize(width: width, height: 100), options: .usesLineFragmentOrigin).height))
             text.draw(
-                with: NSRect(x: left, y: centerY - height / 2, width: max(0, right - left), height: height),
+                with: NSRect(x: left, y: centerY - height / 2, width: width, height: height),
                 options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             return
         }
@@ -376,6 +384,17 @@ final class NoteSurface: NSView {
         guard total > 0 else { return }
 
         let ring = NSRect(x: left + ceil(titleSize.width) + 9, y: centerY - 6.5, width: 13, height: 13)
+        let count = NSAttributedString(
+            string: "\(done)/\(total)",
+            attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
+                .foregroundColor: palette.muted,
+            ])
+        let countSize = count.size()
+        if ring.maxX + 5 + countSize.width > right && ring.minX + countSize.width <= right {
+            count.draw(at: NSPoint(x: ring.minX, y: centerY - countSize.height / 2))
+            return
+        }
         if done >= total {
             palette.accent.setFill()
             NSBezierPath(ovalIn: ring).fill()
@@ -396,13 +415,6 @@ final class NoteSurface: NSView {
                 arc.stroke()
             }
         }
-        let count = NSAttributedString(
-            string: "\(done)/\(total)",
-            attributes: [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
-                .foregroundColor: palette.muted,
-            ])
-        let countSize = count.size()
         // 折叠且数字很长时只留圆环，避免压到按钮。
         if ring.maxX + 5 + countSize.width <= right {
             count.draw(at: NSPoint(x: ring.maxX + 5, y: centerY - countSize.height / 2))

@@ -25,12 +25,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var frame = NSRect(x: f.maxX - 412, y: f.maxY - 500, width: 384, height: 466)
         if let last = preferences.string(forKey: "noteFrame") {
             let saved = NSRectFromString(last)
-            if saved.width >= 306 && saved.height >= 225 { frame = saved }
+            let minimum = NotePanel.expandedMinimum
+            if saved.width >= minimum.width && saved.height >= minimum.height { frame = saved }
         }
         let bounds =
             NSScreen.screens.first { $0.frame.contains(NSPoint(x: frame.midX, y: frame.midY)) }?.visibleFrame
             ?? f
-        note = NoteController(rect: NoteController.fit(frame, in: bounds))
+        note = NoteController(rect: NoteController.fit(frame, in: bounds), preferences: preferences)
         note.onFrame = { [weak self] in self?.preferences.set(NSStringFromRect($0), forKey: "noteFrame") }
         note.onMenu = { [weak self] in
             guard let self else { return }
@@ -206,11 +207,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         add("完成记录", #selector(showHistory))
         add("快捷键设置…    " + shortcut.name, #selector(showShortcut))
+        let follow = menu.addItem(withTitle: "跟随系统外观", action: #selector(followSystem), keyEquivalent: "")
+        follow.target = self
+        follow.state = note.panel.appearance == nil ? .on : .off
         add("在访达中显示便签文件", #selector(reveal))
         menu.addItem(.separator())
         add(note.panel.isVisible ? "隐藏便签" : "显示便签", #selector(toggle))
         menu.addItem(withTitle: "退出便签", action: #selector(quit), keyEquivalent: "q").target = self
         return menu
+    }
+    @objc func followSystem() {
+        note.setTheme(dark: note.panel.appearance == nil ? note.surface.isDark : nil)
     }
     @objc func quit() { NSApp.terminate(nil) }
     @objc func reveal() { NSWorkspace.shared.activateFileViewerSelecting([store.url]) }

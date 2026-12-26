@@ -43,7 +43,6 @@ final class HistoryPage: NSView, NSTableViewDataSource, NSTableViewDelegate {
         scroll.scrollerStyle = .overlay
         scroll.horizontalScrollElasticity = .none
         scroll.automaticallyAdjustsContentInsets = false
-        scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 14, right: 0)
 
         emptyIcon.image = NSImage(systemSymbolName: "checkmark.circle", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 30, weight: .light))
@@ -93,7 +92,10 @@ final class HistoryPage: NSView, NSTableViewDataSource, NSTableViewDelegate {
         super.layout()
         let top = PagesStyle.headerHeight
         header.frame = NSRect(x: 0, y: 0, width: bounds.width, height: top)
-        scroll.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
+        // Keep the scrollbar inside the draggable rim and above the corner grip.
+        scroll.frame = NSRect(
+            x: 0, y: top, width: max(0, bounds.width - ResizeEdge.rim),
+            height: max(0, bounds.height - top - ResizeEdge.grip))
         let middle = top + (bounds.height - top) * 0.44
         emptyIcon.frame = NSRect(x: bounds.midX - 22, y: middle - 38, width: 44, height: 40)
         emptyLabel.frame = NSRect(x: 18, y: middle + 10, width: max(0, bounds.width - 36), height: 20)
@@ -320,7 +322,7 @@ final class ShortcutPage: NSView {
 
 private enum PagesStyle {
     static let headerHeight: CGFloat = 46
-    static let background = color(0xFBFBFE, 0x1A1A21)
+    static let background = NoteSurface.paper
     static let text = color(0x1D1D26, 0xECECF3)
     static let secondary = color(0x686878, 0xA0A0B0)
     static let accent = color(0x5350D6, 0x9F9DFF)

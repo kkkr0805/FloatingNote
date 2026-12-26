@@ -1,10 +1,12 @@
 import AppKit
 
 final class NotePanel: NSPanel {
+    static let expandedMinimum = NSSize(width: 280, height: 206)
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func performClose(_ sender: Any?) { orderOut(sender) }
     override func cancelOperation(_ sender: Any?) { foldByEscape?() }
+    let border = ResizeBorder()
     var beforeInput: (() -> Void)?
     var handleEscape: (() -> Void)?
     override func sendEvent(_ event: NSEvent) {
@@ -15,6 +17,8 @@ final class NotePanel: NSPanel {
             handleEscape()
             return
         }
+        // Route the inside rim before AppKit starts its own corner tracking.
+        if border.handleDrag(event) { return }
         super.sendEvent(event)
     }
     var foldByEscape: (() -> Void)?
@@ -35,7 +39,7 @@ final class NotePanel: NSPanel {
         ]
         hidesOnDeactivate = false
         becomesKeyOnlyIfNeeded = true
-        minSize = NSSize(width: 306, height: 225)
+        minSize = Self.expandedMinimum
         animationBehavior = .none
         isMovableByWindowBackground = false
     }
@@ -43,6 +47,9 @@ final class NotePanel: NSPanel {
 
 final class NoteController: NSObject, NSWindowDelegate {
     let panel: NotePanel
+    var border: ResizeBorder { panel.border }
+    private let preferences: UserDefaults?
+    private static let themeKey = "noteDarkAppearance"
     let editor = Editor()
     let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 348, height: 366))
     var surface: NoteSurface!
@@ -57,8 +64,12 @@ final class NoteController: NSObject, NSWindowDelegate {
     var onQuit: () -> Void = {}
     var clearTip: DispatchWorkItem?
     var saveError: String?
-    init(rect: NSRect) {
+    init(rect: NSRect, preferences: UserDefaults? = nil) {
+        self.preferences = preferences
         panel = NotePanel(rect: rect)
+        if let dark = preferences?.object(forKey: Self.themeKey) as? Bool {
+            panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        }
         expandedSize = rect.size
         super.init()
         scroll.hasVerticalScroller = true
@@ -72,6 +83,10 @@ final class NoteController: NSObject, NSWindowDelegate {
         }
         editor.surface = surface
         panel.contentView = surface
+        border.frame = surface.bounds
+        border.autoresizingMask = [.width, .height]
+        border.setAccessibilityElement(false)
+        surface.addSubview(border)
         panel.delegate = self
         panel.initialFirstResponder = editor
         editor.onFold = { [weak self] in
@@ -90,9 +105,17 @@ final class NoteController: NSObject, NSWindowDelegate {
         case .menu: onMenu()
         case .copy: copyNote()
         case .colors: showColors()
+        case .theme: setTheme(dark: !surface.isDark)
         default: editor.format(action)
         }
     }
+    func setTheme(dark: Bool?) {
+        closeColors()
+        preferences?.set(dark, forKey: Self.themeKey)
+        panel.appearance = dark.flatMap { NSAppearance(named: $0 ? .darkAqua : .aqua) }
+        surface.refreshTheme()
+    }
+
     func closeColors() {
         colorPopover?.close()
         colorPopover = nil
@@ -113,6 +136,7 @@ final class NoteController: NSObject, NSWindowDelegate {
         let content = NSViewController()
         content.view = picker
         let popover = NSPopover()
+        popover.appearance = panel.appearance
         popover.contentViewController = content
         popover.contentSize = picker.frame.size
         popover.behavior = .transient
@@ -129,7 +153,7 @@ final class NoteController: NSObject, NSWindowDelegate {
         overlay?.removeFromSuperview()
         page.frame = surface.bounds
         page.autoresizingMask = [.width, .height]
-        surface.addSubview(page)
+        surface.addSubview(page, positioned: .below, relativeTo: border)
         overlay = page
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(nil)
@@ -171,11 +195,12 @@ final class NoteController: NSObject, NSWindowDelegate {
             if releaseKey { panel.orderOut(nil) }
         }
         folded = new
+        border.isHidden = new
         let size = new ? NSSize(width: 236, height: 46) : expandedSize
         let f = panel.frame
         let next = NSRect(
             x: f.maxX - size.width, y: f.maxY - size.height, width: size.width, height: size.height)
-        panel.minSize = new ? size : NSSize(width: 306, height: 225)
+        panel.minSize = new ? size : NotePanel.expandedMinimum
         panel.maxSize = new ? size : NSSize(width: 10000, height: 10000)
         let bounds = (panel.screen ?? NSScreen.main)?.visibleFrame
         panel.setFrame(bounds.map { Self.fit(next, in: $0) } ?? next, display: true)
