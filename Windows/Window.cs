@@ -47,13 +47,6 @@ namespace FloatingNote
             Height=Math.Min(work.Height,Math.Max(MinHeight,book.Height));
             Left=book.Left??work.Right-Width-24;
             Top=book.Top??work.Top+32;
-            if(!Forms.Screen.AllScreens.Any(screen=>{
-                var p=screen.WorkingArea;
-                return p.IntersectsWith(new System.Drawing.Rectangle((int)Left,(int)Top,100,36));
-            })) {
-                Left=Math.Max(work.Left,work.Right-Width-24);
-                Top=work.Top+32;
-            }
             BuildChrome();
             InitEditor();
             UpdateBar();
@@ -71,10 +64,11 @@ namespace FloatingNote
                 catch(COMException) { desktops=null; }
             };
             Loaded+=(s,e)=>{
-                MakeTray();
-                Save();
                 SizeChanged+=(sender,args)=>Moved();
                 LocationChanged+=(sender,args)=>Moved();
+                EnsureVisible();
+                MakeTray();
+                Save();
                 clock.Tick+=(sender,args)=>{CheckDay(); FollowDesktop();};
                 clock.Start();
                 editor.Focus();
@@ -94,6 +88,27 @@ namespace FloatingNote
                 clock.Stop(); tip.Stop(); resized.Stop();
                 tray?.Dispose();
             };
+        }
+
+        // 使用屏幕坐标检查标题栏，避免把不同缩放比例下的窗口尺寸和物理像素混用。
+        [StructLayout(LayoutKind.Sequential)]
+        struct WindowBounds { public int Left, Top, Right, Bottom; }
+        [DllImport("user32.dll")]
+        static extern bool GetWindowRect(IntPtr window,out WindowBounds bounds);
+        [DllImport("user32.dll")]
+        static extern bool SetWindowPos(IntPtr window,IntPtr after,int x,int y,int width,int height,uint flags);
+
+        void EnsureVisible()
+        {
+            if(!IsVisible || !GetWindowRect(hwnd,out var rect)) return;
+            var header=System.Drawing.Rectangle.FromLTRB(rect.Left,rect.Top,rect.Right,rect.Top+36);
+            foreach(var screen in Forms.Screen.AllScreens) {
+                var visible=System.Drawing.Rectangle.Intersect(screen.WorkingArea,header);
+                if(visible.Width>=96 && visible.Height>=20) return;
+            }
+            var work=Forms.Screen.PrimaryScreen.WorkingArea;
+            int x=Math.Max(work.Left,work.Right-(rect.Right-rect.Left)-24);
+            SetWindowPos(hwnd,IntPtr.Zero,x,work.Top+32,0,0,0x0001|0x0004|0x0010);
         }
 
         void Moved()
@@ -286,26 +301,38 @@ namespace FloatingNote
                 if(folded) Act("fold");
                 Dispatcher.BeginInvoke(new Action(()=>{Activate();editor.Focus();recording=true; UpdateBar();}));
             });
-            Add("创建桌面快捷方式",Shortcut);
-            Add("打开便签文件夹",()=>Process.Start("explorer.exe","\""+Path.GetDirectoryName(file)+"\""));
+            Add("创建桌面快捷方式",()=>ShellAction(Shortcut,"未能创建，请手动创建快捷方式"));
+            Add("打开便签文件夹",()=>ShellAction(
+                ()=>Process.Start("explorer.exe","\""+Path.GetDirectoryName(file)+"\""),"无法打开便签文件夹"));
             menu.Items.Add(new Separator());
             Add("隐藏便签",Conceal);
             Add("退出便签",Quit);
             menu.IsOpen=true;
         }
 
+        void ShellAction(Action action,string message)
+        {
+            try { action(); }
+            catch(Exception e) when(e is COMException || e is UnauthorizedAccessException || e is IOException ||
+                e is System.ComponentModel.Win32Exception || e is System.Security.SecurityException) { Tip(message); }
+        }
+
         void Shortcut()
         {
-            var target=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"浮动便签.lnk");
+            string desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            if(!Directory.Exists(desktop)) {Tip("未找到桌面文件夹");return;}
+            CreateLink(Path.Combine(desktop,"浮动便签.lnk"));
+        }
+
+        void CreateLink(string target)
+        {
             if(File.Exists(target)) {Tip("桌面已有同名快捷方式");return;}
-            try {
-                dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
-                dynamic link=shell.CreateShortcut(target);
-                link.TargetPath=Forms.Application.ExecutablePath;
-                link.WorkingDirectory=Path.GetDirectoryName(Forms.Application.ExecutablePath);
-                link.Save();
-                Tip("已在桌面创建快捷方式");
-            } catch(COMException) { Tip("未能创建，请手动创建快捷方式"); }
+            dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+            dynamic link=shell.CreateShortcut(target);
+            link.TargetPath=Forms.Application.ExecutablePath;
+            link.WorkingDirectory=Path.GetDirectoryName(Forms.Application.ExecutablePath);
+            link.Save();
+            Tip("已在桌面创建快捷方式");
         }
 
         void MakeTray()
@@ -330,6 +357,7 @@ namespace FloatingNote
         void Reveal()
         {
             Show();
+            EnsureVisible();
             FollowDesktop();
             Activate();
             if(!history && !folded) editor.Focus();
@@ -375,6 +403,7 @@ namespace FloatingNote
                 if(recording) CancelShortcut();
                 else if(IsVisible) Conceal(); else Reveal();
             }
+            if(msg==0x7E) Dispatcher.BeginInvoke(new Action(EnsureVisible)); // WM_DISPLAYCHANGE
             if(msg==0x1A && book.Dark==null && dark!=SystemDark()) SwitchTheme(null);
             return IntPtr.Zero;
         }

@@ -273,14 +273,17 @@ namespace FloatingNote
                 Changed(a);
                 return;
             }
-            var prefix=first.Slice(0,a.Offset);
+            bool replacingAll=a.Line==0 && a.Offset==0 && b.Line==book.Rows.Count-1 &&
+                b.Offset==last.Text.Length && !editor.Selection.IsEmpty;
+            var prefix=replacingAll?new Row():first.Slice(0,a.Offset);
             var tail=last.Slice(b.Offset,last.Text.Length);
             var lines=Book.Lines(text);
             var next=new List<Row>();
             for(int i=0;i<lines.Length;i++) {
-                var row=Row.Parse(lines[i]);
+                bool inline=i==0 && (prefix.Text.Length>0 || prefix.Kind!="body");
+                var row=inline ? new Row {Text=lines[i],Kind=prefix.Kind} : Row.Parse(lines[i]);
+                if(inline) row.ParseBold();
                 if(i==0) {
-                    if(prefix.Text.Length>0 || prefix.Kind!="body") row.Kind=prefix.Kind;
                     prefix.Kind=row.Kind;
                     prefix.Join(row);
                     row=prefix;
@@ -303,6 +306,7 @@ namespace FloatingNote
             var pos=Position(editor.CaretPosition);
             var row=book.Rows[pos.Line];
             e.Handled=true;
+            if((e.Key==Key.Back || e.Key==Key.Delete) && DeleteBoundary(e.Key,pos)) return;
             if(mod==ModifierKeys.Control) {
                 switch(e.Key) {
                     case Key.Z: Restore(undo,redo); break;
@@ -328,17 +332,28 @@ namespace FloatingNote
                 else if(e.Key==Key.Z) Restore(redo,undo);
                 else e.Handled=false;
             } else if(e.Key==Key.Enter) ReplaceRange("\n",true);
-            else if((e.Key==Key.Back || e.Key==Key.Delete) && !editor.Selection.IsEmpty) ReplaceRange("",false);
-            else if(e.Key==Key.Back && pos.Offset==0) {
-                if(row.Kind!="body") Format("body");
+            else e.Handled=false;
+        }
+
+        bool DeleteBoundary(Key key, Pos pos)
+        {
+            if(!editor.Selection.IsEmpty) {ReplaceRange("",false);return true;}
+            if(key==Key.Back && pos.Offset==0) {
+                if(book.Rows[pos.Line].Kind!="body") Format("body");
                 else if(pos.Line>0) {
                     editor.Selection.Select(Pointer(new Pos(pos.Line-1,book.Rows[pos.Line-1].Text.Length)),Pointer(pos));
                     ReplaceRange("",false);
                 }
-            } else if(e.Key==Key.Delete && pos.Offset==row.Text.Length && pos.Line+1<book.Rows.Count) {
-                editor.Selection.Select(Pointer(pos),Pointer(new Pos(pos.Line+1,0)));
-                ReplaceRange("",false);
-            } else e.Handled=false;
+                return true;
+            }
+            if(key==Key.Delete && pos.Offset==book.Rows[pos.Line].Text.Length) {
+                if(pos.Line+1<book.Rows.Count) {
+                    editor.Selection.Select(Pointer(pos),Pointer(new Pos(pos.Line+1,0)));
+                    ReplaceRange("",false);
+                }
+                return true;
+            }
+            return false;
         }
 
         void Palette()

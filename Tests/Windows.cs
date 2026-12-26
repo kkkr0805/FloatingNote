@@ -106,6 +106,27 @@ namespace FloatingNote
             editor.Selection.Text="[ ] ";
             FormatTyped(book.Rows.Last());
             Require(book.Rows.Last().Kind=="todo","手输 Markdown 待办");
+            ReplaceRange("- [ ] 粘贴",false);
+            Require(book.Rows.Last().Text=="- [ ] 粘贴" && book.Rows.Last().Kind=="todo","待办内粘贴不吞前缀");
+            var mid=new Pos(book.Rows.Count-1,2);
+            editor.Selection.Select(Pointer(mid),Pointer(mid));
+            ReplaceRange("# 示例",false);
+            Require(book.Rows.Last().Text=="- # 示例[ ] 粘贴","行中粘贴保留标题符号");
+            editor.SelectAll();
+            ReplaceRange("合并\n- [ ] **下一行**",false);
+            var edge=new Pos(0,2);
+            editor.Selection.Select(Pointer(edge),Pointer(edge));
+            Require(DeleteBoundary(System.Windows.Input.Key.Delete,edge) && book.Rows.Count==1 &&
+                book.Rows[0].Markdown()=="合并**下一行**" && !editor.Document.Blocks.OfType<Paragraph>().First().Inlines.OfType<InlineUIContainer>().Any(),
+                "跨行删除应保留文字标记并移除旧复选框");
+            ShellAction(()=>{throw new UnauthorizedAccessException();},"无法创建");
+            Require(notice=="无法创建","桌面只读时应提示并继续工作");
+            var shortcut=Path.Combine(Path.GetDirectoryName(file),"test.lnk");
+            CreateLink(shortcut);
+            Require(File.Exists(shortcut),"应能在可写位置创建快捷方式");
+            SetWindowPos(hwnd,IntPtr.Zero,-15000,-14000,0,0,0x15);
+            EnsureVisible();
+            Require(GetWindowRect(hwnd,out var bounds) && bounds.Left>-15000 && bounds.Top>-14000,"找回屏幕外的便签");
             bool handled=false;
             Messages(hwnd,0x312,new IntPtr(hotId),IntPtr.Zero,ref handled);
             Require(handled && !IsVisible,"隐藏窗口");
