@@ -58,7 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
         do {
-            note.editor.load(try store.read())
+            let text = try store.read()
+            note.editor.load(text, paint: store.paint)
             loaded = true
         } catch {
             note.editor.isEditable = false
@@ -71,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let diary = try Archive(store: store, now: date)
                 archive = diary
                 try advance(diary, at: date)
-                try diary.update(note.editor.string)
+                try diary.update(note.editor.string, paint: note.editor.paint)
             } catch { warning("完成记录不可用，原文已保留") }
         }
         for name in [
@@ -95,13 +96,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         checkDay()
         let editor = note.editor
         let old = editor.string
-        guard old == store.previous else { return "便签存在未保存的编辑，请先检查便签。" }
+        guard old == store.previous, editor.paint == store.paint else { return "便签存在未保存的编辑，请先检查便签。" }
         let addition = (old.isEmpty || old.hasSuffix("\n") ? "" : "\n") + value
         let end = NSRange(location: old.utf16.count, length: 0)
         let keep = editor.selectedRange()
         let focus = note.panel.isKeyWindow && note.panel.firstResponder === editor
         editor.apply(Edit(end, addition, focus ? keep : nil), scroll: !focus)
-        guard editor.string == old + addition && store.previous == editor.string else {
+        guard editor.string == old + addition && store.previous == editor.string && store.paint == editor.paint else {
             return "未确认保存，请检查便签。"
         }
         return "ok"
@@ -113,12 +114,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func advance(_ diary: Archive, at date: Date) throws {
         guard diary.needsRollover(date) else { return }
         let selection = note.editor.selectedRange()
-        if let list = try diary.rollover(store, now: date, edited: note.editor.string),
+        if let list = try diary.rollover(store, now: date, edited: note.editor.string, editedPaint: note.editor.paint),
             let new = store.previous,
             new != note.editor.string
         {
             let mapped = list.mappedSelection(selection)
-            note.editor.load(new)
+            note.closeColors()
+            note.editor.load(new, paint: store.paint)
             if NSMaxRange(mapped) <= new.utf16.count { note.editor.setSelectedRange(mapped) }
             note.editor.scrollRangeToVisible(note.editor.selectedRange())
         }
@@ -146,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         defer { updating = false }
         do {
             if let archive { try advance(archive, at: now()) }
-            let keptExternal = try store.write(note.editor.string)
+            let keptExternal = try store.write(note.editor.string, paint: note.editor.paint)
             if keptExternal { note.tip("外部修改已另存到同一文件夹") }
         } catch {
             warning("保存失败，请先复制全文")
@@ -154,7 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard let archive else { return }
         do {
-            try archive.update(note.editor.string)
+            try archive.update(note.editor.string, paint: note.editor.paint)
             (note.overlay as? HistoryPage)?.reload(archive.history(now: now()))
             if note.saveError != nil {
                 warning(nil)
@@ -244,7 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let note, loaded else { return .terminateNow }
         note.panel.makeFirstResponder(nil)
         save(note.editor.string)
-        if store.previous != note.editor.string {
+        if store.previous != note.editor.string || store.paint != note.editor.paint {
             note.show()
             return .terminateCancel
         }

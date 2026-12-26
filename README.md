@@ -5,7 +5,7 @@
 [下载 Mac 通用版](https://github.com/kkkr0805/FloatingNote/releases/latest/download/FloatingNote-macOS.zip) · [查看版本与校验文件](https://github.com/kkkr0805/FloatingNote/releases/latest) · [MIT 许可证](LICENSE)
 
 <p>
-  <img src="docs/note.png" alt="浮动便签，支持三级标题、待办进度和加粗" width="32%">
+  <img src="docs/note.png" alt="浮动便签，支持三级标题、待办进度、文字改色和整行高亮" width="32%">
   <img src="docs/history.png" alt="完成记录，按日期分组并显示任务所在的标题" width="32%">
   <img src="docs/shortcut.png" alt="设置显示和隐藏便签的快捷键" width="32%">
 </p>
@@ -27,6 +27,16 @@
 - **看今天完成了什么**　点顶栏时钟打开「完成记录」。当天的勾选会立即显示，修改或取消勾选也会同步。当天的记录以主便签中保留的已勾选内容为准。
 - **回看往日**　过了本地零点，已完成的任务会从主便签移入历史。未完成项、标题、普通段落和列表保留原位。睡眠或退出期间错过零点，下次唤醒或启动会补做。点记录页右上方的日历，跳到有完成记录的日期。
 - **分享文字**　点顶栏复制按钮，复制整张便签的 Markdown 原文。应用不会替你发送内容。
+
+### 标出重点
+
+点底栏带彩色下划线的 **A**，每排有八种颜色。选中几个字，可以单独改「文字颜色」或「文字底色」。没有选中文字时，操作作用于光标所在行。
+
+选「整行高亮」会铺满一行，包括待办框和自动折行的部分。选中多行可以一起高亮。点每排最右边的斜线，单独清除这一种颜色。按 ⌘Z 撤销。
+
+<p><img src="docs/colors.png" alt="文字颜色、文字底色和整行高亮面板" width="333"></p>
+
+颜色随系统深浅模式调整。完成记录保留任务的颜色，未完成任务隔天仍有标记。复制 Markdown 时只复制原文。
 
 ### 隐藏和唤回
 
@@ -93,7 +103,8 @@ codex mcp add floating-note -- "/Applications/浮动便签.app/Contents/MacOS/fl
 应用本身无需登录，不联网。助手的对话和工具调用由各客户端处理。便签与完成记录都在本机，以明文保存。点「…」→「在访达中显示便签文件」可打开所在目录。
 
 - `~/Library/Application Support/浮动便签/便签.md` 保存正文。
-- `~/Library/Application Support/浮动便签/完成记录.json` 保存每天的已完成事项和标题路径。
+- `~/Library/Application Support/浮动便签/完成记录.json` 保存每天的已完成事项、颜色和标题路径。
+- `~/Library/Application Support/浮动便签/颜色.json` 保存正文中的颜色位置。用其他编辑器修改正文后重新打开，原来的位置可能不再对应，便签会跳过不匹配的颜色记录。
 
 备份或迁移时请先退出便签，复制整个「浮动便签」数据文件夹。安装包、源码和示例图片都不包含使用者的记录。
 
@@ -106,4 +117,4 @@ bash check.sh
 bash build.sh
 ```
 
-第一步执行类型检查、归档、快捷键、编辑与 MCP 协议测试。第二步生成并校验 `.build/浮动便签.app`，打包为 `.build/FloatingNote-macOS.zip`。应用使用 Swift 和 AppKit，无第三方依赖。MCP 测试使用 Python 3 标准库。
+第一步执行类型检查、归档、快捷键、编辑、颜色与 MCP 协议测试。第二步生成并校验 `.build/浮动便签.app`，打包为 `.build/FloatingNote-macOS.zip`。应用使用 Swift 和 AppKit，无第三方依赖。MCP 测试使用 Python 3 标准库。

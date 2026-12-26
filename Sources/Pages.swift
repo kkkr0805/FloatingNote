@@ -346,16 +346,18 @@ private struct PagesText {
     let string: NSAttributedString
     let natural: NSSize
 
-    init(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, line: CGFloat) {
+    init(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, line: CGFloat, paint: PaintSet? = nil) {
         let style = NSMutableParagraphStyle()
         style.minimumLineHeight = line
         style.maximumLineHeight = line
-        string = NSAttributedString(
+        let styled = NSMutableAttributedString(
             string: text,
             attributes: [
                 .font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color,
                 .paragraphStyle: style,
             ])
+        paint?.render(styled)
+        string = styled
         let box = string.boundingRect(with: NSSize(width: 1e6, height: 1e6), options: Self.options)
         natural = NSSize(width: ceil(box.width), height: ceil(box.height))
     }
@@ -376,6 +378,7 @@ private struct PagesRow {
     let detail: PagesText?
     let isDay: Bool
     let spoken: String
+    var rowTone: NoteTone?
 
     init(day: HistoryDay) {
         title = PagesText(day.title, size: 13, weight: .semibold, color: PagesStyle.text, line: 18)
@@ -386,7 +389,8 @@ private struct PagesRow {
 
     init(item: CompletedItem) {
         let context = item.context.trimmingCharacters(in: .whitespacesAndNewlines)
-        title = PagesText(item.title, size: 13, color: PagesStyle.text, line: 18)
+        rowTone = item.colors?.spans.first(where: { $0.layer == .row })?.tone
+        title = PagesText(item.title, size: 13, color: PagesStyle.text, line: 18, paint: item.colors)
         detail = context.isEmpty ? nil : PagesText(context, size: 11, color: PagesStyle.secondary, line: 15)
         isDay = false
         spoken = "已完成：\(item.title)" + (context.isEmpty ? "" : "，\(context)")
@@ -427,6 +431,10 @@ private final class PagesRowView: NSView {
                 count.draw(x: bounds.width - 18 - count.natural.width, y: 16, width: count.natural.width)
             }
             return
+        }
+        if let tone = row.rowTone {
+            tone.row.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 12, dy: 1), xRadius: 5, yRadius: 5).fill()
         }
         PagesStyle.accent.setFill()
         NSBezierPath(ovalIn: NSRect(x: 18, y: 8, width: 16, height: 16)).fill()

@@ -1,6 +1,6 @@
 import AppKit
 
-final class Editor: NSTextView, NSTextViewDelegate {
+final class Editor: NSTextView, NSTextViewDelegate, NSTextStorageDelegate {
     weak var surface: NoteSurface?
     var onWrite: (String) -> Void = { _ in }
     var onFold: () -> Void = {}
@@ -12,6 +12,10 @@ final class Editor: NSTextView, NSTextViewDelegate {
     var styling = false
     private var styledText = ""
     private var executingEdit = false
+    private(set) var paint = PaintSet()
+    private var editHint: NSRange?
+    private var formatting: [PaintChange]?
+    private var pendingPaint: PaintSet?
     private var text: NSString { string as NSString }
     private var fg: NSColor { surface?.textColor ?? .labelColor }
     private var tint: NSColor { surface?.accent ?? .controlAccentColor }
@@ -51,15 +55,62 @@ final class Editor: NSTextView, NSTextViewDelegate {
         textContainerInset = NSSize(width: 2, height: 3)
         font = normal
         delegate = self
+        storage.delegate = self
+        for name in [Notification.Name.NSUndoManagerDidUndoChange, Notification.Name.NSUndoManagerDidRedoChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(restorePaint), name: name, object: nil)
+        }
         setAccessibilityLabel("便签正文")
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func load(_ value: String) {
+    func load(_ value: String, paint: PaintSet = PaintSet()) {
+        styling = true
         string = value
+        styledText = value
+        self.paint = paint
+        editHint = nil
+        pendingPaint = nil
+        styling = false
         setSelectedRange(NSRange(location: text.length, length: 0))
         undoManager?.removeAllActions()
         restyle()
+    }
+    func textStorage(_ textStorage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions,
+                     range editedRange: NSRange, changeInLength delta: Int) {
+        if !styling && mask.contains(.editedCharacters) { editHint = editedRange }
+    }
+
+    var currentColors: [PaintLayer: NoteTone] {
+        paint.current(in: text, selection: selectedRange())
+    }
+
+    func applyPaint(_ layer: PaintLayer, _ tone: NoteTone?) {
+        guard isEditable, !hasMarkedText() else { return }
+        breakUndoCoalescing()
+        let original = paint
+        paint.set(layer, tone, text: text, selection: selectedRange())
+        guard paint != original else { return }
+        rememberPaint(original, inverse: paint)
+        undoManager?.setActionName("更改颜色")
+        restyle()
+        onWrite(string)
+    }
+
+    // A native text edit may be undone before or after its color change. Restore
+    // the offsets once the entire AppKit undo group has finished.
+    private func rememberPaint(_ before: PaintSet, inverse: PaintSet) {
+        undoManager?.registerUndo(withTarget: self) { editor in
+            editor.pendingPaint = before
+            editor.rememberPaint(inverse, inverse: before)
+        }
+    }
+    @objc private func restorePaint(_ event: Notification) {
+        guard let restored = pendingPaint, (event.object as? UndoManager) === undoManager else { return }
+        pendingPaint = nil
+        guard restored.isValid(length: text.length) else { return }
+        paint = restored
+        restyle()
+        onWrite(string)
     }
     func textDidChange(_ notification: Notification) {
         guard !styling, !hasMarkedText() else { return }
@@ -109,6 +160,7 @@ final class Editor: NSTextView, NSTextViewDelegate {
     func refreshControls() {
         guard let surface, selectedRange().location <= text.length else { return }
         let line = Line(text, at: selectedRange().location)
+        surface.updateInk(currentColors[.ink])
         var active: Set<NoteAction> = [line.type]
         if !line.spansTouching(selectedRange(), in: text).isEmpty { active.insert(.bold) }
         surface.update(
@@ -143,6 +195,17 @@ final class Editor: NSTextView, NSTextViewDelegate {
         defer { styling = false }
         insertionPointColor = tint
         selectedTextAttributes = [.backgroundColor: tint.withAlphaComponent(0.21)]
+        if !paint.spans.isEmpty && !styledText.utf8.elementsEqual(string.utf8) {
+            let original = paint
+            let changes = formatting ?? [PaintChange.between(styledText as NSString, text, hint: editHint)]
+            paint.change(changes, in: text)
+            if original != paint || formatting != nil, let history = undoManager,
+                !history.isUndoing, !history.isRedoing
+            {
+                rememberPaint(original, inverse: paint)
+            }
+        }
+        editHint = nil
         styledText = string
         rows = Line.all(in: text)
         totals = (rows.filter { $0.done }.count, rows.filter { $0.type == .todo }.count)
@@ -171,6 +234,11 @@ final class Editor: NSTextView, NSTextViewDelegate {
             let full = NSRange(
                 location: line.range.location, length: line.range.length + (end < storage.length ? 1 : 0))
             storage.setAttributes(attrs, range: full)
+        }
+        paint.render(storage)
+        for line in rows where line.range.length > 0 {
+            let font = storage.attribute(.font, at: line.range.location, effectiveRange: nil) as? NSFont ?? normal
+            let size = font.pointSize
             if line.head.length > 0 {
                 let width: CGFloat = line.type == .todo ? 24 : line.type == .bullet ? 18 : 0.5
                 hide(line.head, on: storage, width: width, font: font)
@@ -194,6 +262,7 @@ final class Editor: NSTextView, NSTextViewDelegate {
         let monospace = NSFont.monospacedSystemFont(ofSize: font.pointSize, weight: .regular)
         let advance = ("M" as NSString).size(withAttributes: [.font: monospace]).width
         let kern = (width / CGFloat(range.length)) - advance
+        store.removeAttribute(.backgroundColor, range: range)
         store.addAttributes(
             [.font: monospace, .foregroundColor: NSColor.clear, .kern: kern, .strikethroughStyle: 0],
             range: range)
@@ -206,7 +275,38 @@ final class Editor: NSTextView, NSTextViewDelegate {
         let centerY = line.minY + origin.y + lm.location(forGlyphAt: g).y - 5.5
         return NSRect(x: origin.x + 1, y: round(centerY - 7.5), width: 15, height: 15)
     }
+    func highlightRect(_ range: NSRange) -> NSRect {
+        guard let lm = layoutManager, NSMaxRange(range) <= text.length else { return .zero }
+        let rect: NSRect
+        if range.location == text.length {
+            if let container = textContainer { lm.ensureLayout(for: container) }
+            rect = lm.extraLineFragmentRect
+        } else {
+            let first = lm.glyphIndexForCharacter(at: range.location)
+            let last = lm.glyphIndexForCharacter(at: max(range.location, NSMaxRange(range) - 1))
+            rect = lm.lineFragmentRect(forGlyphAt: first, effectiveRange: nil)
+                .union(lm.lineFragmentRect(forGlyphAt: last, effectiveRange: nil))
+        }
+        let spacing: CGFloat
+        if NSMaxRange(range) < text.length,
+            let style = textStorage?.attribute(.paragraphStyle, at: range.location,
+                                               effectiveRange: nil) as? NSParagraphStyle {
+            spacing = style.paragraphSpacing
+        } else {
+            spacing = 0
+        }
+        return NSRect(x: 0, y: rect.minY + textContainerOrigin.y - 1,
+                      width: bounds.width, height: max(21, rect.height - spacing) + 2)
+    }
     override func draw(_ dirtyRect: NSRect) {
+        if !hasMarkedText() {
+            for span in paint.spans where span.layer == .row {
+                let rect = highlightRect(span.range)
+                guard dirtyRect.intersects(rect) else { continue }
+                span.tone.row.setFill()
+                NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
+            }
+        }
         super.draw(dirtyRect)
         if string.isEmpty && !hasMarkedText() {
             ("记点什么…" as NSString).draw(
@@ -258,6 +358,8 @@ final class Editor: NSTextView, NSTextViewDelegate {
         defer { executingEdit = false }
         breakUndoCoalescing()
         guard shouldChangeText(in: e.range, replacementString: e.value) else { return }
+        formatting = e.changes
+        defer { formatting = nil }
         textStorage?.replaceCharacters(in: e.range, with: e.value)
         setSelectedRange(e.selection)
         didChangeText()
