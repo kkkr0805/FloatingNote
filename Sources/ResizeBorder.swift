@@ -9,9 +9,11 @@ struct ResizeEdge: OptionSet {
     static let bottom = ResizeEdge(rawValue: 4)
     static let top = ResizeEdge(rawValue: 8)
 
+    static let rim: CGFloat = 8, grip: CGFloat = 23
+
     static func zones(in bounds: NSRect) -> [(NSRect, ResizeEdge)] {
         let w = bounds.width, h = bounds.height
-        let rim: CGFloat = 8, corner: CGFloat = 18, grip: CGFloat = 23
+        let corner: CGFloat = 18
         return [
             (NSRect(x: 0, y: corner, width: rim, height: h - 2 * corner), .left),
             (NSRect(x: w - rim, y: grip, width: rim, height: h - corner - grip), .right),

@@ -381,4 +381,16 @@ let big = edge.resize(start, by: NSPoint(x: 2000, y: 2000), minimum: NotePanel.e
 check(big.origin == start.origin && big.maxX == screen.maxX && big.maxY == screen.maxY,
       "放大不超出工作区")
 check(view.string == "- [ ] 便签正文" && view.paint == originalPaint, "拖动不改变正文和高亮")
+let historyItems = Array(repeating: CompletedItem(title: "待办", context: "记录"), count: 40)
+let historyPage = HistoryPage(frame: sample.surface.bounds,
+    days: [HistoryDay(key: "2026-12-25", title: "12月25日", items: historyItems)]) {}
+sample.display(historyPage)
+historyPage.layoutSubtreeIfNeeded()
+let historyScroll = historyPage.subviews.compactMap { $0 as? NSScrollView }.first!
+let listFrame = sample.border.convert(historyScroll.bounds, from: historyScroll)
+check(listFrame.width > 0 && listFrame.height > 0 && listFrame.maxX <= sample.border.bounds.maxX - ResizeEdge.rim
+    && listFrame.minY >= ResizeEdge.grip, "完成记录的滚动条和四角缩放区不能重叠")
+sample.dismissPage()
+sample.hide()
+
 print("通过 \(count) 项")
