@@ -181,8 +181,10 @@ struct PaintChange {
     let old: NSRange
     let count: Int
     let extend: Bool
+    let formatting: Bool
     init(_ old: NSRange, _ inserted: String, formatting: Bool = false) {
         self.old = old
+        self.formatting = formatting
         count = inserted.utf16.count
         extend = !formatting && inserted.rangeOfCharacter(from: .newlines) == nil
     }
@@ -191,6 +193,7 @@ struct PaintChange {
         let a = r.location, b = NSMaxRange(r)
         let i = old.location, j = NSMaxRange(old)
         let delta = count - old.length
+        if formatting && old == r { return NSRange(location: i, length: count) }
         if old.length == 0 && extend && i > a && i <= b {
             return NSRange(location:a, length:r.length+count)
         }

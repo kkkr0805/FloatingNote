@@ -144,4 +144,33 @@ _ = try reopen.write(input, paint: palette)
 try "外部编辑".write(to: reopen.url, atomically: true, encoding: .utf8)
 check(try reopen.read() == "外部编辑" && reopen.paint.spans.isEmpty, "外部更新不套用旧颜色位置")
 
+
+// Simulate an unwritable color destination without changing permissions on disk.
+let failureFolder = folder.appendingPathComponent("blocked-colors")
+let blocked = NoteStore(directory: failureFolder)
+_ = try blocked.read()
+let badURL = failureFolder.appendingPathComponent("颜色.json")
+try FileManager.default.createDirectory(at: badURL, withIntermediateDirectories: true)
+for text in [input, input + "\n新增"] {
+    do {
+        _ = try blocked.write(text, paint: palette)
+        fatalError("颜色存储失败应提醒用户")
+    } catch {}
+    check(try String(contentsOf: blocked.url, encoding: .utf8) == text && blocked.previous == text
+          && blocked.unsavedPaint, "颜色不可写时正文正常保存")
+}
+let files = try FileManager.default.contentsOfDirectory(atPath: failureFolder.path)
+check(files.count == 2, "保存失败后的编辑不能被误认作外部修改")
+try FileManager.default.moveItem(at: badURL, to: failureFolder.appendingPathComponent("hold"))
+_ = try blocked.write(blocked.previous!, paint: palette)
+check(!blocked.unsavedPaint, "恢复存储后可以单独补存颜色")
+let recoveredColor = NoteStore(directory: failureFolder)
+_ = try recoveredColor.read()
+check(recoveredColor.paint == palette, "补存后重新打开")
+let priorText = recoveredColor.previous!
+_ = try recoveredColor.write("新文字", paint: PaintSet())
+try priorText.write(to: recoveredColor.url, atomically: true, encoding: .utf8)
+_ = try recoveredColor.read()
+check(recoveredColor.paint == palette, "两次文件替换之间退出，原正文仍能读到对应颜色")
+
 print("归档与快捷键通过 \(total) 项")

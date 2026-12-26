@@ -197,12 +197,21 @@ final class Editor: NSTextView, NSTextViewDelegate, NSTextStorageDelegate {
         selectedTextAttributes = [.backgroundColor: tint.withAlphaComponent(0.21)]
         if !paint.spans.isEmpty && !styledText.utf8.elementsEqual(string.utf8) {
             let original = paint
-            let changes = formatting ?? [PaintChange.between(styledText as NSString, text, hint: editHint)]
+            let old = styledText as NSString
+            let changes = formatting ?? [PaintChange.between(old, text, hint: editHint)]
             paint.change(changes, in: text)
-            if original != paint || formatting != nil, let history = undoManager,
-                !history.isUndoing, !history.isRedoing
-            {
-                rememberPaint(original, inverse: paint)
+            if let history = undoManager, !history.isUndoing, !history.isRedoing {
+                // Keep native typing groups intact when replaying the edit is lossless.
+                // Deleting plain text beside a color can look like an unchanged span,
+                // yet reinsertion would inherit the color. Test the inverse as well.
+                var reversible = false
+                if formatting == nil, let change = changes.first {
+                    let inserted = NSRange(location: change.old.location, length: change.count)
+                    var restored = paint
+                    restored.change([PaintChange(inserted, old.substring(with: change.old))], in: old)
+                    reversible = restored == original
+                }
+                if !reversible { rememberPaint(original, inverse: paint) }
             }
         }
         editHint = nil
@@ -299,13 +308,15 @@ final class Editor: NSTextView, NSTextViewDelegate, NSTextStorageDelegate {
                       width: bounds.width, height: max(21, rect.height - spacing) + 2)
     }
     override func draw(_ dirtyRect: NSRect) {
-        if !hasMarkedText() {
-            for span in paint.spans where span.layer == .row {
-                let rect = highlightRect(span.range)
-                guard dirtyRect.intersects(rect) else { continue }
-                span.tone.row.setFill()
-                NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
-            }
+        var visible = paint
+        if hasMarkedText() && !visible.spans.isEmpty {
+            visible.change([PaintChange.between(styledText as NSString, text, hint: editHint)], in: text)
+        }
+        for span in visible.spans where span.layer == .row {
+            let rect = highlightRect(span.range)
+            guard dirtyRect.intersects(rect) else { continue }
+            span.tone.row.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
         }
         super.draw(dirtyRect)
         if string.isEmpty && !hasMarkedText() {

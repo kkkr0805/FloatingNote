@@ -96,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         checkDay()
         let editor = note.editor
         let old = editor.string
-        guard old == store.previous, editor.paint == store.paint else { return "便签存在未保存的编辑，请先检查便签。" }
+        guard old == store.previous, editor.paint == store.paint, !store.unsavedPaint else { return "便签存在未保存的编辑，请先检查便签。" }
         let addition = (old.isEmpty || old.hasSuffix("\n") ? "" : "\n") + value
         let end = NSRange(location: old.utf16.count, length: 0)
         let keep = editor.selectedRange()
@@ -151,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let keptExternal = try store.write(note.editor.string, paint: note.editor.paint)
             if keptExternal { note.tip("外部修改已另存到同一文件夹") }
         } catch {
-            warning("保存失败，请先复制全文")
+            warning(store.unsavedPaint ? "正文已保存，颜色保存失败" : "保存失败，请先复制全文")
             return
         }
         guard let archive else { return }
@@ -246,7 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let note, loaded else { return .terminateNow }
         note.panel.makeFirstResponder(nil)
         save(note.editor.string)
-        if store.previous != note.editor.string || store.paint != note.editor.paint {
+        if store.previous != note.editor.string || store.paint != note.editor.paint || store.unsavedPaint {
             note.show()
             return .terminateCancel
         }

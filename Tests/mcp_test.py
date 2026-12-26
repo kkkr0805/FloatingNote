@@ -2,6 +2,8 @@
 
 import json
 import os
+from pathlib import Path
+import plistlib
 import select
 import subprocess
 import sys
@@ -54,6 +56,9 @@ def exercise(server):
         "clientInfo": {"name": "floating-note-test", "version": "1.0"},
         "capabilities": {},
     })["result"]
+    with (Path(__file__).resolve().parent.parent / "Resources/Info.plist").open("rb") as info:
+        version = plistlib.load(info)["CFBundleShortVersionString"]
+    check(hello["serverInfo"]["version"] == version, "助手服务与应用版本不一致，请同时更新")
     check(hello["protocolVersion"] == "2025-06-18", "协议版本不匹配")
     check("tools" in hello["capabilities"], "服务未声明工具能力")
     send({"jsonrpc": "2.0", "method": "notifications/initialized"})

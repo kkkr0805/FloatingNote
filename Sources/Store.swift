@@ -15,6 +15,7 @@ final class NoteStore {
     let url: URL
     private(set) var previous: String?
     private(set) var paint = PaintSet()
+    private(set) var unsavedPaint = false
     private var colorURL: URL { url.deletingLastPathComponent().appendingPathComponent("颜色.json") }
     init(directory: URL) { url = directory.appendingPathComponent("便签.md") }
     func read() throws -> String {
@@ -30,8 +31,8 @@ final class NoteStore {
         // An external Markdown edit invalidates the original character offsets.
         paint = PaintSet()
         if let data = try? Data(contentsOf: colorURL),
-            let saved = try? JSONDecoder().decode(SavedPaint.self, from: data),
-            saved.digest == Data(SHA256.hash(data: Data(text.utf8))),
+            let versions = try? JSONDecoder().decode([SavedPaint].self, from: data),
+            let saved = versions.first(where: { $0.digest == Data(SHA256.hash(data: Data(text.utf8))) }),
             saved.paint.isValid(length: text.utf16.count)
         {
             paint = saved.paint
@@ -42,14 +43,22 @@ final class NoteStore {
     func write(_ text: String, paint next: PaintSet = PaintSet()) throws -> Bool {
         guard let previous else { throw CocoaError(.fileReadUnknown) }
         let changed = !previous.utf8.elementsEqual(text.utf8)
-        guard changed || paint != next else { return false }
-        let keep = changed ? try writeMarkdown(text, previous: previous) : false
-        if !next.spans.isEmpty || !paint.spans.isEmpty {
-            let data = try JSONEncoder().encode(SavedPaint(next, for: text))
-            try data.write(to: colorURL, options: .atomic)
+        guard changed || paint != next || unsavedPaint else { return false }
+        var colorError: Error?
+        if !next.spans.isEmpty || !paint.spans.isEmpty || unsavedPaint {
+            // Stage offsets for both texts before replacing the Markdown file.
+            // A restart between writes always finds the matching set of offsets.
+            var versions = [SavedPaint(next, for: text)]
+            if changed && !paint.spans.isEmpty { versions.append(SavedPaint(paint, for: previous)) }
+            do {
+                try JSONEncoder().encode(versions).write(to: colorURL, options: .atomic)
+            } catch { colorError = error }
         }
+        let keep = changed ? try writeMarkdown(text, previous: previous) : false
         self.previous = text
         paint = next
+        unsavedPaint = colorError != nil
+        if let colorError { throw colorError }
         return keep
     }
     private func writeMarkdown(_ text: String, previous: String) throws -> Bool {

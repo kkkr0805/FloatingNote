@@ -266,4 +266,39 @@ swatches.first(where: { $0.toolTip == "整行高亮 · 蓝色" })?.performClick(
 check(e.currentColors[.row] == .blue, "面板可以应用整行高亮")
 swatches.first(where: { $0.toolTip == "清除整行高亮" })?.performClick(nil)
 check(e.currentColors == [.marker: .gold], "清除一层不影响另一层")
+
+func finishEvent() { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.04)) }
+set("重点内容")
+selectText("重点")
+e.applyPaint(.ink, .red)
+e.applyPaint(.marker, .gold)
+finishEvent()
+selectText("内容")
+e.deleteBackward(nil)
+key("z")
+expected("重点内容")
+check(painted(.ink) == ["重点"] && painted(.marker) == ["重点"], "撤销删除无色后缀不能串色")
+key("z", [.command, .shift])
+expected("重点")
+set("第一行\n有颜色")
+e.applyPaint(.row, .blue)
+finishEvent()
+e.setSelectedRange(NSRange(location: 0, length: 0))
+for c in ["a", "b", "c"] {
+    insert(c)
+    finishEvent()
+}
+key("z")
+expected("第一行\n有颜色")
+check(painted(.row) == ["有颜色"], "连续输入合并撤回，颜色跟随下方行")
+key("z", [.command, .shift])
+expected("abc第一行\n有颜色")
+check(painted(.row) == ["有颜色"], "连续输入重做，颜色跟随下方行")
+set("- [ ] ")
+e.applyPaint(.row, .green)
+for action in [NoteAction.h1, .bullet, .body, .todo] {
+    note.action(action)
+    check(e.currentColors[.row] == .green, "空白行切换格式保留高亮")
+}
+
 print("通过 \(count) 项")
