@@ -46,6 +46,7 @@ final class NoteController: NSObject, NSWindowDelegate {
     let editor = Editor()
     let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 348, height: 366))
     var surface: NoteSurface!
+    private(set) var colorPopover: NSPopover?
     var folded = false
     var expandedSize: NSSize
     var changing = false
@@ -73,7 +74,10 @@ final class NoteController: NSObject, NSWindowDelegate {
         panel.contentView = surface
         panel.delegate = self
         panel.initialFirstResponder = editor
-        editor.onFold = { [weak self] in self?.action(.fold) }
+        editor.onFold = { [weak self] in
+            if self?.colorPopover?.isShown == true { self?.closeColors() }
+            else { self?.action(.fold) }
+        }
         editor.onHide = { [weak self] in self?.hide() }
         editor.onQuit = { [weak self] in self?.onQuit() }
         panel.foldByEscape = editor.onFold
@@ -85,10 +89,40 @@ final class NoteController: NSObject, NSWindowDelegate {
         case .history: onHistory()
         case .menu: onMenu()
         case .copy: copyNote()
+        case .colors: showColors()
         default: editor.format(action)
         }
     }
+    func closeColors() {
+        colorPopover?.close()
+        colorPopover = nil
+    }
+    private func showColors() {
+        guard !editor.hasMarkedText(), editor.isEditable, overlay == nil, !folded else { return }
+        if colorPopover?.isShown == true { closeColors(); return }
+        panel.makeKey()
+        panel.makeFirstResponder(editor)
+        let picker = ColorPicker(hasSelection: editor.selectedRange().length > 0,
+                                 current: editor.currentColors) { [weak self] layer, tone in
+            guard let self else { return }
+            self.closeColors()
+            self.panel.makeKey()
+            self.panel.makeFirstResponder(self.editor)
+            self.editor.applyPaint(layer, tone)
+        }
+        let content = NSViewController()
+        content.view = picker
+        let popover = NSPopover()
+        popover.contentViewController = content
+        popover.contentSize = picker.frame.size
+        popover.behavior = .transient
+        popover.animates = false
+        colorPopover = popover
+        let anchor = surface.colorAnchor
+        popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+    }
     func display(_ page: NSView) {
+        closeColors()
         if folded { setFolded(false) }
         panel.makeFirstResponder(nil)
         editor.isHidden = true
@@ -128,6 +162,7 @@ final class NoteController: NSObject, NSWindowDelegate {
     }
     func setFolded(_ new: Bool) {
         guard folded != new else { return }
+        closeColors()
         let releaseKey = new && panel.isKeyWindow && panel.isVisible
         changing = true
         if new {
@@ -174,6 +209,7 @@ final class NoteController: NSObject, NSWindowDelegate {
         panel.orderFrontRegardless()
     }
     func hide() {
+        closeColors()
         dismissPage()
         panel.makeFirstResponder(nil)
         panel.orderOut(nil)

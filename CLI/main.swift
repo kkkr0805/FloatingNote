@@ -100,7 +100,7 @@ func reply(_ line: String) -> JSON? {
         result = [
             "protocolVersion": supported.contains(requested) ? requested : "2025-06-18",
             "capabilities": ["tools": ["listChanged": false]],
-            "serverInfo": ["name": "floating-note", "version": "1.0.0"],
+            "serverInfo": ["name": "floating-note", "version": "1.1.0"],
         ]
     case "ping": result = [:]
     case "tools/list": result = ["tools": tools]

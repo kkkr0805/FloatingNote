@@ -1,6 +1,6 @@
 import AppKit
 
-enum NoteAction: String { case fold, menu, copy, history, h1, h2, h3, todo, bullet, bold, body }
+enum NoteAction: String { case fold, menu, copy, history, h1, h2, h3, todo, bullet, bold, colors, body }
 
 // MARK: - 配色（全部随系统深浅色变化）
 
@@ -53,6 +53,7 @@ private final class SurfaceButton: NSButton {
             needsDisplay = true
         }
     }
+    var ink: NoteTone? { didSet { needsDisplay = true } }
     var symbol: String? { didSet { needsDisplay = true } }
 
     init(_ kind: NoteAction, symbol: String?, tip: String, palette: Palette) {
@@ -139,6 +140,14 @@ private final class SurfaceButton: NSButton {
                         .font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color,
                     ]))
         }
+        if kind == .colors {
+            add("A", 14, .semibold)
+            label.draw(at: NSPoint(x: bounds.midX - label.size().width / 2, y: bounds.midY - 10))
+            (ink?.ink ?? palette.accent).setFill()
+            NSBezierPath(roundedRect: NSRect(x: bounds.midX - 7, y: bounds.midY + 7,
+                         width: 14, height: 2.5), xRadius: 1.25, yRadius: 1.25).fill()
+            return
+        }
         if kind == .body {
             add("正文", 11.5, .medium)
         } else {
@@ -165,6 +174,9 @@ final class NoteSurface: NSView {
     private var foldButton: SurfaceButton!
     private var moreButton: SurfaceButton!
 
+    private var colorButton: SurfaceButton!
+    var colorAnchor: NSView { colorButton }
+    func updateInk(_ tone: NoteTone?) { colorButton.ink = tone }
     var menuAnchor: NSView { moreButton }
     var accent: NSColor { palette.accent }
     var textColor: NSColor { palette.text }
@@ -201,11 +213,12 @@ final class NoteSurface: NSView {
         headerButtons = [
             make(.history, "clock.arrow.circlepath", "完成记录"), copyButton, moreButton, foldButton,
         ]
+        colorButton = make(.colors, nil, "文字颜色、文字底色和整行高亮")
         toolButtons = [
             make(.h1, nil, "一级标题  ⌘1（再点恢复正文）"), make(.h2, nil, "二级标题  ⌘2（再点恢复正文）"),
             make(.h3, nil, "三级标题  ⌘3（再点恢复正文）"),
             make(.todo, "checkmark.square", "待办  ⇧⌘T"),
-            make(.bullet, "list.bullet", "列表  ⇧⌘L"), make(.bold, "bold", "加粗  ⌘B"),
+            make(.bullet, "list.bullet", "列表  ⇧⌘L"), make(.bold, "bold", "加粗  ⌘B"), colorButton,
         ]
 
         setAccessibilityElement(true)
@@ -402,7 +415,7 @@ final class NoteSurface: NSView {
         palette.line.setFill()
         NSRect(x: 0, y: headerHeight, width: w, height: 0.5).fill(using: .sourceOver)
         palette.wash.setFill()
-        NSBezierPath(roundedRect: NSRect(x: 12, y: h - 42, width: 193, height: 34), xRadius: 10, yRadius: 10)
+        NSBezierPath(roundedRect: NSRect(x: 12, y: h - 42, width: 223, height: 34), xRadius: 10, yRadius: 10)
             .fill()
         palette.edge.setFill()
         NSRect(x: 108, y: h - 32, width: 1, height: 14).fill(using: .sourceOver)

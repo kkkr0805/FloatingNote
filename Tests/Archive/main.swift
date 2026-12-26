@@ -114,4 +114,63 @@ check(late.previous == "- [x] 新任务" && fixed.history(now: start).count == 2
 check(KeyCombo.standard.name == "fn + 空格", "默认组合")
 check(KeyCombo(code: 49, flags: []).validation != nil, "拒绝普通空格")
 check(KeyCombo(code: 17, flags: [.command, .shift]).validation != nil, "保留待办快捷键")
+
+let colorFolder = folder.appendingPathComponent("paint")
+let painted = NoteStore(directory: colorFolder)
+_ = try painted.read()
+let input = "- [x] 一起去开会\n- [ ] 还要做的事\n- [x] 一起去开会"
+_ = try painted.write(input)
+var palette = PaintSet()
+let source = input as NSString
+palette.set(.ink, .red, text: source, selection: source.range(of: "开会"))
+palette.set(.row, .orange, text: source, selection: source.range(of: "一起", options: .backwards))
+palette.set(.marker, .gold, text: source, selection: source.range(of: "要做"))
+palette.set(.row, .blue, text: source, selection: source.range(of: "事"))
+_ = try painted.write(input, paint: palette)
+let reopen = NoteStore(directory: colorFolder)
+check(try reopen.read() == input && reopen.paint == palette, "重开保留全部颜色，原文不变")
+let log = try Archive(store: reopen, now: end)
+try log.update(input, paint: palette)
+try log.rollover(reopen, now: start)
+let archived = try Archive(store: reopen, now: start).history(now: start)[0].items
+check(archived.count == 2 && archived[0].colors?.spans.first?.range == NSRange(location:3,length:2)
+      && archived[1].colors?.spans.first?.tone == .orange, "两条同名事项各自带色归档")
+let keptText = try reopen.read() as NSString
+check(keptText == "- [ ] 还要做的事\n" && reopen.paint.current(in: keptText,
+    selection: keptText.range(of: "要做")) == [.row: .blue, .marker: .gold], "保留项颜色跟随到第二天")
+_ = try reopen.write(keptText as String, paint: PaintSet())
+check(try reopen.read() == keptText as String && reopen.paint.spans.isEmpty, "清除后重开不会复现")
+_ = try reopen.write(input, paint: palette)
+try "外部编辑".write(to: reopen.url, atomically: true, encoding: .utf8)
+check(try reopen.read() == "外部编辑" && reopen.paint.spans.isEmpty, "外部更新不套用旧颜色位置")
+
+
+// Simulate an unwritable color destination without changing permissions on disk.
+let failureFolder = folder.appendingPathComponent("blocked-colors")
+let blocked = NoteStore(directory: failureFolder)
+_ = try blocked.read()
+let badURL = failureFolder.appendingPathComponent("颜色.json")
+try FileManager.default.createDirectory(at: badURL, withIntermediateDirectories: true)
+for text in [input, input + "\n新增"] {
+    do {
+        _ = try blocked.write(text, paint: palette)
+        fatalError("颜色存储失败应提醒用户")
+    } catch {}
+    check(try String(contentsOf: blocked.url, encoding: .utf8) == text && blocked.previous == text
+          && blocked.unsavedPaint, "颜色不可写时正文正常保存")
+}
+let files = try FileManager.default.contentsOfDirectory(atPath: failureFolder.path)
+check(files.count == 2, "保存失败后的编辑不能被误认作外部修改")
+try FileManager.default.moveItem(at: badURL, to: failureFolder.appendingPathComponent("hold"))
+_ = try blocked.write(blocked.previous!, paint: palette)
+check(!blocked.unsavedPaint, "恢复存储后可以单独补存颜色")
+let recoveredColor = NoteStore(directory: failureFolder)
+_ = try recoveredColor.read()
+check(recoveredColor.paint == palette, "补存后重新打开")
+let priorText = recoveredColor.previous!
+_ = try recoveredColor.write("新文字", paint: PaintSet())
+try priorText.write(to: recoveredColor.url, atomically: true, encoding: .utf8)
+_ = try recoveredColor.read()
+check(recoveredColor.paint == palette, "两次文件替换之间退出，原正文仍能读到对应颜色")
+
 print("归档与快捷键通过 \(total) 项")

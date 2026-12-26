@@ -3,6 +3,8 @@ import Foundation
 struct CompletedItem: Codable, Hashable {
     let title: String
     let context: String
+    var colors: PaintSet? = nil
+    var unstyled: CompletedItem { CompletedItem(title: title, context: context) }
 }
 
 struct HistoryDay {
@@ -15,7 +17,7 @@ struct DailyList {
     var completed: [CompletedItem] = []
     var removed: [NSRange] = []
 
-    init(_ value: String) {
+    init(_ value: String, paint: PaintSet = PaintSet()) {
         let text = value as NSString
         var headings = ["", "", ""]
         for line in Line.all(in: text) {
@@ -33,16 +35,19 @@ struct DailyList {
                 for i in (level + 1)..<3 { headings[i] = "" }
             } else if !title.isEmpty {
                 let context = headings.filter { !$0.isEmpty }.joined(separator: " / ")
-                completed.append(CompletedItem(title: title, context: context))
+                let range = text.range(of: title, options: .literal, range: line.body)
+                let colors = PaintSet(spans: paint.spans.compactMap { $0.clipped(to: range) })
+                completed.append(CompletedItem(title: title, context: context,
+                    colors: colors.spans.isEmpty ? nil : colors))
                 removed.append(text.lineRange(for: NSRange(location: line.range.location, length: 0)))
             }
         }
     }
     func matching(_ recorded: [CompletedItem]) -> DailyList {
-        var counts = recorded.reduce(into: [CompletedItem: Int]()) { $0[$1, default: 0] += 1 }
+        var counts = recorded.reduce(into: [CompletedItem: Int]()) { $0[$1.unstyled, default: 0] += 1 }
         var found = DailyList("")
-        for (item, range) in zip(completed, removed) where counts[item, default: 0] > 0 {
-            counts[item, default: 0] -= 1
+        for (item, range) in zip(completed, removed) where counts[item.unstyled, default: 0] > 0 {
+            counts[item.unstyled, default: 0] -= 1
             found.completed.append(item)
             found.removed.append(range)
         }
@@ -98,8 +103,8 @@ final class Archive {
     func needsRollover(_ now: Date) -> Bool {
         record.pending != nil || record.day < Self.key(now)
     }
-    func update(_ text: String) throws {
-        let tasks = DailyList(text).completed
+    func update(_ text: String, paint: PaintSet = PaintSet()) throws {
+        let tasks = DailyList(text, paint: paint).completed
         guard tasks != record.today || !FileManager.default.fileExists(atPath: url.path) else { return }
         var next = record
         next.today = tasks
@@ -109,13 +114,13 @@ final class Archive {
     // Record the transition before trimming the note. An interrupted move resumes
     // without appending the same tasks a second time.
     @discardableResult
-    func rollover(_ store: NoteStore, now: Date, edited: String? = nil) throws -> DailyList? {
+    func rollover(_ store: NoteStore, now: Date, edited: String? = nil, editedPaint: PaintSet? = nil) throws -> DailyList? {
         guard let original = store.previous else { throw CocoaError(.fileReadUnknown) }
         guard needsRollover(now) else { return nil }
         let day = Self.key(now)
         let text = edited ?? original
         if record.pending == nil {
-            let prior = DailyList(original).completed
+            let prior = DailyList(original, paint: store.paint).completed
             var next = record
             if !prior.isEmpty {
                 next.past[record.day, default: []].append(contentsOf: prior)
@@ -128,11 +133,12 @@ final class Archive {
         // Remove only occurrences already committed to history.
         let tasks = DailyList(text).matching(record.pending ?? [])
         let remaining = tasks.remaining(in: text)
-        _ = try store.write(remaining)
+        let colors = (editedPaint ?? store.paint).removing(tasks.removed, remaining: remaining)
+        _ = try store.write(remaining, paint: colors)
         var settled = record
         settled.day = max(day, record.day)
         settled.pending = nil
-        settled.today = DailyList(remaining).completed
+        settled.today = DailyList(remaining, paint: colors).completed
         try commit(settled)
         return tasks
     }

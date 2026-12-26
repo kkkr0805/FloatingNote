@@ -78,7 +78,9 @@ struct Edit {
     let range: NSRange
     let value: String
     let selection: NSRange
-    init(_ range: NSRange, _ value: String, _ selection: NSRange? = nil) {
+    let changes: [PaintChange]?
+    init(_ range: NSRange, _ value: String, _ selection: NSRange? = nil, changes: [PaintChange]? = nil) {
+        self.changes = changes
         self.range = range
         self.value = value
         self.selection = selection ?? NSRange(location: range.location + value.utf16.count, length: 0)
@@ -109,20 +111,26 @@ struct Edit {
                 }
                 let lo = translated(target.location)
                 let hi = translated(NSMaxRange(target))
-                return Edit(region, raw as String, NSRange(location: lo, length: hi - lo))
+                return Edit(region, raw as String, NSRange(location: lo, length: hi - lo),
+                    changes: markers.map { PaintChange(NSRange(location: $0, length: 2), "", formatting: true) })
             }
             let s = text.substring(with: target)
             return Edit(
-                target, "**" + s + "**", NSRange(location: target.location + 2, length: target.length))
+                target, "**" + s + "**", NSRange(location: target.location + 2, length: target.length),
+                changes: [NSMaxRange(target), target.location].map {
+                    PaintChange(NSRange(location: $0, length: 0), "**", formatting: true)
+                })
         }
         let convert = action != .body && !lines.allSatisfy { $0.type == action }
         let target = convert ? (Line.marks.first { $0.1 == action }?.0 ?? "") : ""
         let region = NSUnionRange(first.range, last.range)
         let out = NSMutableString(string: text.substring(with: region))
+        var changes = [PaintChange]()
         for line in lines.reversed() {
             let head = NSRange(location: line.range.location - region.location, length: line.head.length)
             if convert && line.type == action { continue }
             out.replaceCharacters(in: head, with: target)
+            changes.append(PaintChange(line.head, target, formatting: true))
         }
         let after: NSRange
         if sel.length == 0 {
@@ -131,7 +139,7 @@ struct Edit {
         } else {
             after = NSRange(location: region.location, length: out.length)
         }
-        return Edit(region, out as String, after)
+        return Edit(region, out as String, after, changes: changes)
     }
     static func enter(in text: NSString, at sel: NSRange) -> Edit? {
         guard sel.length == 0 else { return nil }
