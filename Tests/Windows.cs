@@ -6,6 +6,8 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Interop;
+using System.Runtime.InteropServices;
 using System.Windows.Threading;
 
 namespace FloatingNote
@@ -27,9 +29,24 @@ namespace FloatingNote
             using(var fileStream=File.Create(name+".png")) png.Save(fileStream);
         }
 
+        [DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr h,int message,IntPtr w,IntPtr l);
+
+        void CheckBorder(int x,int y,int expected)
+        {
+            var point=PointToScreen(new Point(x,y));
+            int coordinates=((int)point.Y<<16)|((int)point.X&0xffff);
+            int hit=SendMessage(hwnd,0x84,IntPtr.Zero,new IntPtr(coordinates)).ToInt32();
+            Require(hit==expected,$"缩放区域 {x},{y} 应为 {expected}，实际 {hit}");
+        }
+
         void Exercise()
         {
             Require(Topmost && AllowsTransparency && Opacity==1 && hotId!=0,"检查置顶、背景透明与全局快捷键");
+            Require(HwndSource.FromHwnd(hwnd).CompositionTarget.BackgroundColor.A==0,"窗口需要允许桌面底色透出");
+            int w=(int)ActualWidth,h=(int)ActualHeight;
+            CheckBorder(3,h/2,10); CheckBorder(w-3,h/2,11); CheckBorder(w/2,3,12); CheckBorder(w/2,h-3,15);
+            CheckBorder(6,6,13); CheckBorder(w-6,6,14); CheckBorder(6,h-6,16); CheckBorder(w-6,h-6,17);
             Require(book.Rows.Count==1 && book.Rows[0].Text=="","新便签应为空");
             ReplaceRange("# 本周计划\n## 周五\n- [ ] 整理访谈记录\n- [ ] 确认下周安排\n### 灵感\n- 留一点时间阅读\n**随手记**",false);
             Require(book.Rows.Count==7 && book.Rows.Last().Markdown()=="**随手记**","检查 Markdown 粘贴与复制");
@@ -72,8 +89,23 @@ namespace FloatingNote
             editor.Selection.Select(Pointer(new Pos(last,1)),Pointer(new Pos(last,2)));
             editor.Selection.Text="约";
             Require(book.Rows.Last().Text=="准约下周材料","直接键入");
-            Toggle(book.Rows.Last());
+            var edited=(Paragraph)editor.Document.Blocks.LastBlock;
+            ((CheckBox)((InlineUIContainer)edited.Inlines.FirstInline).Child).RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
             Require(book.Rows.Last().Kind=="done","编辑后仍可勾选");
+            editor.Selection.Select(Pointer(new Pos(last,book.Rows[last].Text.Length)),Pointer(new Pos(last,book.Rows[last].Text.Length)));
+            ReplaceRange("\n",true);
+            Require(book.Rows.Last().Kind=="todo","回车继续下一项");
+            ReplaceRange("\n",true);
+            Require(book.Rows.Last().Kind=="body","空白待办退出列表");
+            editor.Selection.Text="## ";
+            FormatTyped(book.Rows.Last());
+            Require(book.Rows.Last().Kind=="h2","手输 Markdown 标记");
+            Format("body");
+            editor.Selection.Text="- ";
+            FormatTyped(book.Rows.Last());
+            editor.Selection.Text="[ ] ";
+            FormatTyped(book.Rows.Last());
+            Require(book.Rows.Last().Kind=="todo","手输 Markdown 待办");
             bool handled=false;
             Messages(hwnd,0x312,new IntPtr(hotId),IntPtr.Zero,ref handled);
             Require(handled && !IsVisible,"隐藏窗口");

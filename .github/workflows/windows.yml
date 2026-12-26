@@ -30,7 +30,7 @@ jobs:
         timeout-minutes: 2
         run: |
           Expand-Archive Windows/out/FloatingNote-Windows.zip -DestinationPath "$env:RUNNER_TEMP/note"
-          python Tests/windows_mcp.py "$env:RUNNER_TEMP/note/FloatingNote.exe"
+          python -X utf8 Tests/windows_mcp.py "$env:RUNNER_TEMP/note/FloatingNote.exe"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

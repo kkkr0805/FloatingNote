@@ -78,6 +78,16 @@ namespace FloatingNote
             if(row.Task && !archive) {
                 var check=new CheckBox { IsChecked=done, Focusable=false, Width=23, Cursor=Cursors.Hand,
                     VerticalContentAlignment=VerticalAlignment.Center, ToolTip=done?"取消完成":"标记完成" };
+                check.Content=new Border {
+                    Width=15,Height=15,HorizontalAlignment=HorizontalAlignment.Left,CornerRadius=new CornerRadius(4),
+                    Background=done?(Brush)Resources[AccentKey]:Brushes.Transparent,
+                    BorderBrush=(Brush)Resources[done?AccentKey:MutedKey],BorderThickness=new Thickness(done?0:1.3),
+                    Child=done?CheckMark(15,1.65):null
+                };
+                var slot=new FrameworkElementFactory(typeof(ContentPresenter));
+                slot.SetValue(ContentPresenter.ContentProperty,new TemplateBindingExtension(ContentControl.ContentProperty));
+                check.Template=new ControlTemplate(typeof(CheckBox)){VisualTree=slot};
+                System.Windows.Automation.AutomationProperties.SetName(check,check.ToolTip.ToString());
                 check.Click+=(s,e)=>Toggle((Row)p.Tag);
                 p.Inlines.Add(new InlineUIContainer(check){BaselineAlignment=BaselineAlignment.Center});
             } else if(list) {
@@ -190,7 +200,11 @@ namespace FloatingNote
                 }
                 rows.Add(row);
             }
-            if(!changed) return;
+            if(!changed) {
+                if(ps.Where((p,i)=>(rows[i].Task || rows[i].Kind=="bullet") && !p.Inlines.OfType<InlineUIContainer>().Any()).Any())
+                    Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(()=>Render(Position(editor.CaretPosition))));
+                return;
+            }
             Remember(pos);
             book.Rows=rows;
             for(int i=0;i<ps.Count;i++) ps[i].Tag=rows[i];
@@ -221,8 +235,9 @@ namespace FloatingNote
 
         void Toggle(Row row)
         {
-            int index=book.Rows.IndexOf(row);
-            if(index<0 || !row.Task) return;
+            if(!row.Task) return;
+            CheckDay();
+            if(!book.Rows.Contains(row)) return;
             var pos=Position(editor.CaretPosition);
             Remember(pos);
             row.Kind=row.Kind=="done"?"todo":"done";
@@ -298,6 +313,12 @@ namespace FloatingNote
                     case Key.D2: Format("h2"); break;
                     case Key.D3: Format("h3"); break;
                     case Key.Enter: Toggle(row); break;
+                    case Key.X:
+                        if(!editor.Selection.IsEmpty) {
+                            try { Clipboard.SetText(editor.Selection.Text); ReplaceRange("",false); }
+                            catch(System.Runtime.InteropServices.ExternalException) { Tip("剪贴板正忙，请重试"); }
+                        }
+                        break;
                     case Key.I: case Key.U: case Key.E: case Key.L: case Key.R: case Key.J: break;
                     default: e.Handled=false; break;
                 }

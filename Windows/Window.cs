@@ -62,7 +62,9 @@ namespace FloatingNote
             resized.Tick+=(s,e)=>{resized.Stop(); Save();};
             SourceInitialized+=(s,e)=>{
                 hwnd=new WindowInteropHelper(this).Handle;
-                HwndSource.FromHwnd(hwnd).AddHook(Messages);
+                var source=HwndSource.FromHwnd(hwnd);
+                source.CompositionTarget.BackgroundColor=Colors.Transparent;
+                source.AddHook(Messages);
                 if(!SetShortcut(book.Modifiers,book.KeyCode)) Tip("快捷键已占用，请在更多中修改");
                 try { desktops=(IVirtualDesktopManager)Activator.CreateInstance(Type.GetTypeFromCLSID(
                     new Guid("AA509086-5CA9-4C25-8F95-589D3C07B48A"))); }
@@ -122,9 +124,13 @@ namespace FloatingNote
 
         void CheckDay()
         {
-            if(!book.Roll(Book.Today)) return;
+            if(book.Day==Book.Today) return;
+            var pos=Position(editor.CaretPosition);
+            var current=book.Rows[pos.Line];
+            book.Roll(Book.Today);
             undo.Clear(); redo.Clear();
-            Render(new Pos(0,0));
+            int index=book.Rows.IndexOf(current);
+            Render(index<0 ? new Pos(0,0) : new Pos(index,pos.Offset));
             if(history) ShowHistory();
             Save();
         }
@@ -134,7 +140,8 @@ namespace FloatingNote
             if(action=="show") {Reveal();return true;}
             if(!Bridge.Valid(action,text)) return false;
             CheckDay();
-            var pos=Position(editor.CaretPosition);
+            var pos=Position(editor.Selection.Start);
+            var end=Position(editor.Selection.End);
             var before=book.Rows;
             var rows=book.Rows=new List<Row>(before);
             if(rows.Count==1 && rows[0].Text=="" && rows[0].Kind=="body") rows.Clear();
@@ -142,11 +149,11 @@ namespace FloatingNote
             else rows.AddRange(Book.Lines(text).Select(Row.Parse));
             if(!Save()) {
                 book.Rows=before;
-                Render(pos);
+                UpdateBar();
                 return false;
             }
             undo.Clear(); redo.Clear();
-            Render(pos);
+            Render(pos,end);
             if(history) ShowHistory();
             Tip(action=="todo"?"已添加待办":"已添加笔记");
             return true;
@@ -223,7 +230,8 @@ namespace FloatingNote
                 days[book.Day]=current;
             }
             var dates=days.Keys.OrderByDescending(x=>x).ToList();
-            var picker=new ComboBox{ItemsSource=dates,Width=119,Visibility=Shown(dates.Count>0)};
+            var picker=new Button {Style=chromeButtonStyle,Width=114,Height=28,Visibility=Shown(dates.Count>0),
+                Content=dates.FirstOrDefault()+"  ▾",ToolTip="跳到指定日期"};
             DockPanel.SetDock(picker,Dock.Right);
             bar.Children.Add(picker);
             bar.Children.Add(new TextBlock{Text="完成记录",Foreground=(Brush)Resources[TextKey],
@@ -252,8 +260,15 @@ namespace FloatingNote
                 }
             }
             if(dates.Count==0) log.Document.Blocks.Add(ParagraphFor(new Row{Text="勾选待办后，就能在这里回看。"}));
-            picker.SelectedIndex=dates.Count>0?0:-1;
-            picker.SelectionChanged+=(s,e)=>{if(picker.SelectedItem is string date) sections[date].BringIntoView();};
+            picker.Click+=(s,e)=>{
+                var list=new ContextMenu{PlacementTarget=picker,Placement=PlacementMode.Bottom};
+                foreach(var date in dates) {
+                    var item=new MenuItem {Header=date};
+                    item.Click+=(sender,args)=>{ picker.Content=date+"  ▾";sections[date].BringIntoView(); };
+                    list.Items.Add(item);
+                }
+                list.IsOpen=true;
+            };
             panel.Children.Add(log);
             Body.Content=panel;
         }
