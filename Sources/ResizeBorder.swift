@@ -122,7 +122,7 @@ final class ResizeBorder: NSView {
         }
         grip.lineCapStyle = .round
         grip.lineWidth = 1.35
-        NSColor.secondaryLabelColor.withAlphaComponent(0.52).setStroke()
+        (superview as? NoteSurface)?.muted.withAlphaComponent(0.58).setStroke()
         grip.stroke()
     }
 }

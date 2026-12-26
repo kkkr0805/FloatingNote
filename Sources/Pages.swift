@@ -77,10 +77,6 @@ final class HistoryPage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     override var isFlipped: Bool { true }
-    override func draw(_ dirtyRect: NSRect) {
-        PagesStyle.background.setFill()
-        bounds.fill()
-    }
     override func mouseDown(with event: NSEvent) {}
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
     override func setFrameSize(_ newSize: NSSize) {
@@ -202,10 +198,6 @@ final class ShortcutPage: NSView {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { isRecording }
-    override func draw(_ dirtyRect: NSRect) {
-        PagesStyle.background.setFill()
-        bounds.fill()
-    }
     override func mouseDown(with event: NSEvent) {}
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
     override func setFrameSize(_ newSize: NSSize) {
@@ -322,15 +314,14 @@ final class ShortcutPage: NSView {
 
 private enum PagesStyle {
     static let headerHeight: CGFloat = 46
-    static let background = NoteSurface.paper
-    static let text = color(0x1D1D26, 0xECECF3)
-    static let secondary = color(0x686878, 0xA0A0B0)
-    static let accent = color(0x5350D6, 0x9F9DFF)
+    static let text = color(0x1D1D26, 0xF7F9FC)
+    static let secondary = color(0x686878, 0xC6CFD9)
+    static let accent = color(0x5350D6, 0xBDBBFF)
     static let onAccent = color(0xFFFFFF, 0x1A1A21)
     static let error = color(0xC2363B, 0xFF8F8F)
     static let keyFace = color(0xFFFFFF, 0x2B2B36)
     static let keyEdge = color(0xD3D3E0, 0x4A4A5A)
-    static let line = color(0xEAEAF2, 0x2A2A34)
+    static let line = color(0xEAEAF2, 0x4A5760)
 
     private static func color(_ light: Int, _ dark: Int) -> NSColor {
         NSColor(name: nil) { appearance in
@@ -503,8 +494,6 @@ private final class PagesHeader: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        PagesStyle.background.setFill()
-        bounds.fill()
         PagesStyle.line.setFill()
         NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1).fill()
     }

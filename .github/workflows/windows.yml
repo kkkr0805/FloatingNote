@@ -1,0 +1,39 @@
+name: Windows
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build portable Windows app
+        run: ./Windows/build.ps1
+      - name: Test editing, archive, shortcuts and appearance
+        run: |
+          dotnet build Windows/FloatingNote.csproj -c Debug -p:CheckWindow=true
+          if ($LASTEXITCODE) { throw 'Test build failed' }
+          $out = (Resolve-Path Windows/out).Path
+          $app = Start-Process Windows/bin/Debug/net48/FloatingNote.exe -ArgumentList $env:RUNNER_TEMP -WorkingDirectory $out -PassThru
+          if (!$app.WaitForExit(45000)) { throw 'Window test timed out' }
+          if ($app.ExitCode) {
+            if (Test-Path Windows/out/error.txt) { Get-Content Windows/out/error.txt }
+            throw 'Window test failed'
+          }
+      - name: Verify actual package and assistant writes
+        timeout-minutes: 2
+        run: |
+          Expand-Archive Windows/out/FloatingNote-Windows.zip -DestinationPath "$env:RUNNER_TEMP/note"
+          python -X utf8 Tests/windows_mcp.py "$env:RUNNER_TEMP/note/FloatingNote.exe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-check
+          path: Windows/out/
+          if-no-files-found: error

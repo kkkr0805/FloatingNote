@@ -82,7 +82,25 @@ final class NoteController: NSObject, NSWindowDelegate {
             self?.action($0)
         }
         editor.surface = surface
-        panel.contentView = surface
+        let glass = NSVisualEffectView(frame: surface.bounds)
+        glass.blendingMode = .behindWindow
+        glass.material = .underWindowBackground
+        glass.state = .active
+        glass.wantsLayer = true
+        glass.layer?.cornerRadius = NoteSurface.radius
+        glass.layer?.cornerCurve = .continuous
+        glass.layer?.masksToBounds = true
+        let mask = NSImage(size: NSSize(width: 48, height: 48), flipped: false) { rect in
+            NSColor.white.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: NoteSurface.radius, yRadius: NoteSurface.radius).fill()
+            return true
+        }
+        mask.capInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+        mask.resizingMode = .stretch
+        glass.maskImage = mask
+        panel.contentView = glass
+        surface.autoresizingMask = [.width, .height]
+        glass.addSubview(surface)
         border.frame = surface.bounds
         border.autoresizingMask = [.width, .height]
         border.setAccessibilityElement(false)
@@ -149,6 +167,7 @@ final class NoteController: NSObject, NSWindowDelegate {
         closeColors()
         if folded { setFolded(false) }
         panel.makeFirstResponder(nil)
+        surface.showingPage = true
         editor.isHidden = true
         overlay?.removeFromSuperview()
         page.frame = surface.bounds
@@ -165,6 +184,8 @@ final class NoteController: NSObject, NSWindowDelegate {
         panel.handleEscape = nil
         overlay.removeFromSuperview()
         self.overlay = nil
+        surface.showingPage = false
+        surface.layoutSubtreeIfNeeded()
         editor.isHidden = false
         panel.makeFirstResponder(editor)
     }
