@@ -21,8 +21,8 @@ private struct Palette {
 
     static let ink = Palette(
         edge: tone(0x1D1D3A, 0xFFFFFF, 0.16, 0.15), line: tone(0x1D1D3A, 0xFFFFFF, 0.08, 0.08),
-        text: tone(0x1D1D26, 0xECECF3), muted: tone(0x686878, 0xA0A0B0),
-        accent: tone(0x5350D6, 0x9F9DFF), onAccent: tone(0xFFFFFF, 0x17171F),
+        text: tone(0x1D1D26, 0xF7F9FC), muted: tone(0x686878, 0xC6CFD9),
+        accent: tone(0x5350D6, 0xBDBBFF), onAccent: tone(0xFFFFFF, 0x17171F),
         wash: tone(0x35357A, 0xFFFFFF, 0.05, 0.06),
         hover: tone(0x35357A, 0xFFFFFF, 0.08, 0.10), press: tone(0x35357A, 0xFFFFFF, 0.15, 0.18))
 }
@@ -161,7 +161,17 @@ private final class SurfaceButton: NSButton {
 // MARK: - 便签外观
 
 final class NoteSurface: NSView {
-    static let paper = tone(0xFFFFFF, 0x101012)
+    static let radius: CGFloat = 16
+    static var paper: NSColor {
+        let solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        return tone(0xFFFFFF, 0x36434D, solid ? 1 : 0.78, solid ? 1 : 0.76)
+    }
+    var showingPage = false {
+        didSet {
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
     private let palette: Palette
     private let editor: NSScrollView
     private let act: (NoteAction) -> Void
@@ -192,7 +202,7 @@ final class NoteSurface: NSView {
 
         wantsLayer = true
         clipsToBounds = true
-        layer?.cornerRadius = 12
+        layer?.cornerRadius = Self.radius
         layer?.cornerCurve = .continuous
         layer?.masksToBounds = true
         layer?.borderWidth = 0.75
@@ -272,11 +282,11 @@ final class NoteSurface: NSView {
         let w = bounds.width
         let h = bounds.height
         for (index, button) in headerButtons.reversed().enumerated() {
-            button.isHidden = !isOpen && (button.kind == .history || button.kind == .theme)
+            button.isHidden = showingPage || (!isOpen && (button.kind == .history || button.kind == .theme))
             button.frame = NSRect(x: w - 38 - CGFloat(index) * 30, y: 9, width: 28, height: 28)
         }
-        editor.isHidden = !isOpen
-        toolButtons.forEach { $0.isHidden = !isOpen }
+        editor.isHidden = showingPage || !isOpen
+        toolButtons.forEach { $0.isHidden = showingPage || !isOpen }
         // 折叠时不动正文尺寸，展开后滚动位置和排版保持原样。
         guard isOpen else { return }
         editor.frame = NSRect(
@@ -343,6 +353,7 @@ final class NoteSurface: NSView {
     override func draw(_ dirtyRect: NSRect) {
         Self.paper.setFill()
         bounds.fill()
+        guard !showingPage else { return }
         drawMark(NSRect(x: 18, y: 14.5, width: 17, height: 17))
         drawHeaderText()
         if isOpen { drawFooter() }

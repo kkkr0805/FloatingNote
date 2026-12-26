@@ -28,8 +28,9 @@ def exercise(server):
     def receive():
         deadline = time.monotonic() + 5
         while b"\n" not in pending:
-            ready, _, _ = select.select([server.stdout], [], [], max(0, deadline - time.monotonic()))
-            check(ready, "等待 MCP 应答超时")
+            if os.name != "nt":  # Windows 的 select 不支持管道，外层测试进程设超时。
+                ready, _, _ = select.select([server.stdout], [], [], max(0, deadline - time.monotonic()))
+                check(ready, "等待 MCP 应答超时")
             data = os.read(server.stdout.fileno(), 65536)
             check(data, "服务在应答前退出")
             pending.extend(data)

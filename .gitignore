@@ -4,3 +4,6 @@
 *.zip
 *.dmg
 *.xcuserstate
+Windows/bin/
+Windows/obj/
+Windows/out/

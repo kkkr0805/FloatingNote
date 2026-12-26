@@ -391,6 +391,26 @@ let listFrame = sample.border.convert(historyScroll.bounds, from: historyScroll)
 check(listFrame.width > 0 && listFrame.height > 0 && listFrame.maxX <= sample.border.bounds.maxX - ResizeEdge.rim
     && listFrame.minY >= ResizeEdge.grip, "完成记录的滚动条和四角缩放区不能重叠")
 sample.dismissPage()
+check(!sample.scroll.isHidden && !sample.surface.colorAnchor.isHidden, "返回正文时立即恢复编辑和工具")
 sample.hide()
 
+check(sample.panel.alphaValue == 1 && !sample.panel.isOpaque, "文字和控件保持不透明")
+let glass = sample.panel.contentView as? NSVisualEffectView
+check(glass?.blendingMode == .behindWindow && glass?.state == .active, "使用桌面背景模糊")
+if !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+    for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+        NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+            let paper = NoteSurface.paper.usingColorSpace(.sRGB)!
+            check(paper.alphaComponent > 0.65 && paper.alphaComponent < 1, "白底和灰底均为半透明")
+            if appearance == .darkAqua { check(paper.redComponent > 0.18, "夜间底色使用灰色") }
+        }
+    }
+}
+sample.display(historyPage)
+sample.surface.layoutSubtreeIfNeeded()
+check(sample.scroll.isHidden && sample.surface.subviews.compactMap { $0 as? NSButton }.allSatisfy { $0.isHidden },
+      "半透明历史页不透出原文和按钮")
+sample.dismissPage()
+check(!sample.scroll.isHidden && !sample.surface.colorAnchor.isHidden, "返回正文时立即恢复编辑和工具")
+sample.hide()
 print("通过 \(count) 项")
