@@ -413,4 +413,84 @@ check(sample.scroll.isHidden && sample.surface.subviews.compactMap { $0 as? NSBu
 sample.dismissPage()
 check(!sample.scroll.isHidden && !sample.surface.colorAnchor.isHidden, "返回正文时立即恢复编辑和工具")
 sample.hide()
+// 系统接受显示请求后，旧窗口仍可能不在屏幕上。模拟这个状态，不能靠重启应用找回内容。
+let recovery = NoteController(rect: start, preferences: prefs)
+let host = AppDelegate(directory: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString),
+                       preferences: prefs)
+host.note = recovery
+let draft = recovery.editor
+draft.load("继续写这条待办")
+draft.setSelectedRange(NSRange(location: 2, length: 2))
+draft.applyPaint(.ink, .teal)
+let inkBefore = draft.paint
+let selectionBefore = draft.selectedRange()
+func waitForDisplay() { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.35)) }
+let stale = recovery.panel
+let grip = recovery.border
+var inputCount = 0
+stale.beforeInput = { inputCount += 1 }
+recovery.setTheme(dark: true)
+let actualVisibility = recovery.onScreen
+let originalEdits = draft.undoManager
+recovery.show()
+waitForDisplay()
+check(recovery.panel === stale && recovery.presented, "窗口服务器正常显示时应复用原窗口")
+recovery.hide()
+var firstFrame = false
+recovery.onScreen = { _ in firstFrame }
+recovery.show()
+firstFrame = true
+waitForDisplay()
+check(recovery.panel === stale && recovery.presented, "首帧延迟时不要误换正常窗口")
+recovery.onScreen = { $0 !== stale }
+check(stale.isVisible && !recovery.presented, "窗口已收到显示请求但桌面上仍不可见")
+host.toggle()
+waitForDisplay()
+check(recovery.panel !== stale && recovery.presented && !stale.isVisible, "快捷键和菜单栏应找回失效的窗口")
+check(recovery.panel.contentView?.window === recovery.panel && grip.window === recovery.panel,
+      "换窗后仍可调整大小")
+check(recovery.editor === draft && draft.window === recovery.panel && draft.string == "继续写这条待办" &&
+      draft.paint == inkBefore && draft.selectedRange() == selectionBefore, "保留原编辑器、未保存的内容、颜色和选区")
+check(draft.undoManager === originalEdits && draft.undoManager?.canUndo == true, "找回窗口后撤销记录仍可用")
+draft.undoManager?.undo()
+check(draft.paint.spans.isEmpty, "换窗后可以撤销颜色")
+draft.undoManager?.redo()
+check(draft.paint == inkBefore, "换窗后可以重做颜色")
+recovery.panel.beforeInput?()
+check(inputCount == 1 && recovery.surface.isDark, "恢复后保留跨日处理和主题")
+let healthy = recovery.panel
+host.toggle()
+check(!healthy.isVisible, "正常显示时快捷键能隐藏")
+host.toggle()
+waitForDisplay()
+check(healthy.isVisible && recovery.panel === healthy, "正常唤回不替换窗口")
+recovery.setFolded(true)
+_ = host.applicationShouldHandleReopen(app, hasVisibleWindows: true)
+check(!recovery.folded && recovery.panel === healthy && healthy.firstResponder === draft, "桌面重新打开直接展开并可编辑")
+recovery.hide()
+recovery.onScreen = { $0 !== healthy }
+_ = host.applicationShouldHandleReopen(app, hasVisibleWindows: false)
+waitForDisplay()
+check(recovery.presented && recovery.panel !== healthy && recovery.panel.firstResponder === draft,
+      "桌面重新打开隐藏的异常窗口也能直接编辑")
+let composing = recovery.panel
+draft.setSelectedRange(NSRange(location: draft.string.utf16.count, length: 0))
+draft.setMarkedText("pin", selectedRange: NSRange(location: 3, length: 0),
+                    replacementRange: NSRange(location: NSNotFound, length: 0))
+check(draft.hasMarkedText(), "恢复前正在组字")
+recovery.onScreen = { $0 !== composing }
+recovery.show()
+waitForDisplay()
+check(recovery.panel !== composing && recovery.presented && draft.string.hasSuffix("pin"), "组字中也能恢复并保留已输入文字")
+let lastPanel = recovery.panel
+recovery.onScreen = { _ in false }
+recovery.show()
+host.toggle()
+waitForDisplay()
+check(!recovery.panel.isVisible && recovery.panel === lastPanel, "快速隐藏不能被待执行的恢复检查重新打开")
+recovery.show()
+recovery.panel.performClose(nil)
+waitForDisplay()
+check(!recovery.panel.isVisible && recovery.panel === lastPanel, "关闭后不能被待执行的恢复检查重新打开")
+recovery.onScreen = actualVisibility
 print("通过 \(count) 项")
