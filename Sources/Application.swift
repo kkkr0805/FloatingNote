@@ -212,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         follow.state = note.panel.appearance == nil ? .on : .off
         add("在访达中显示便签文件", #selector(reveal))
         menu.addItem(.separator())
-        add(note.panel.isVisible ? "隐藏便签" : "显示便签", #selector(toggle))
+        add(note.presented ? "隐藏便签" : "显示便签", #selector(toggle))
         menu.addItem(withTitle: "退出便签", action: #selector(quit), keyEquivalent: "q").target = self
         return menu
     }
@@ -223,20 +223,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func reveal() { NSWorkspace.shared.activateFileViewerSelecting([store.url]) }
     @objc func toggle() {
         checkDay()
-        if note.panel.isVisible {
+        if note.presented {
             note.hide()
-            return
+        } else {
+            note.show(on: Self.currentScreen)
         }
-        if let screen = Self.currentScreen, note.panel.screen != screen {
-            let f = screen.visibleFrame
-            let size = note.expandedSize
-            let rect = NSRect(
-                x: f.maxX - size.width - 28, y: f.maxY - size.height - 34, width: size.width,
-                height: size.height)
-            note.setFolded(false)
-            note.panel.setFrame(NoteController.fit(rect, in: f), display: true)
-        }
-        note.show()
     }
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         guard let note, let visible = (note.panel.screen ?? Self.currentScreen)?.visibleFrame else { return }
@@ -245,9 +236,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         checkDay()
-        note?.dismissPage()
-        note?.show()
-        return true
+        guard let note else { return true }
+        note.dismissPage()
+        note.show(on: Self.currentScreen, focus: true)
+        return false
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let note, loaded else { return .terminateNow }

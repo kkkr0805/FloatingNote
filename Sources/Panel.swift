@@ -4,9 +4,10 @@ final class NotePanel: NSPanel {
     static let expandedMinimum = NSSize(width: 280, height: 206)
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
-    override func performClose(_ sender: Any?) { orderOut(sender) }
+    override func performClose(_ sender: Any?) { hideNote?() }
+    var hideNote: (() -> Void)?
     override func cancelOperation(_ sender: Any?) { foldByEscape?() }
-    let border = ResizeBorder()
+    let border: ResizeBorder
     var beforeInput: (() -> Void)?
     var handleEscape: (() -> Void)?
     override func sendEvent(_ event: NSEvent) {
@@ -22,7 +23,8 @@ final class NotePanel: NSPanel {
         super.sendEvent(event)
     }
     var foldByEscape: (() -> Void)?
-    init(rect: NSRect) {
+    init(rect: NSRect, border: ResizeBorder = ResizeBorder()) {
+        self.border = border
         super.init(
             contentRect: rect, styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered,
             defer: false)
@@ -46,8 +48,24 @@ final class NotePanel: NSPanel {
 }
 
 final class NoteController: NSObject, NSWindowDelegate {
-    let panel: NotePanel
+    private(set) var panel: NotePanel
     var border: ResizeBorder { panel.border }
+
+    // AppKit 可能仍认为窗口已显示。只向窗口服务器查询便签自己的窗口。
+    var onScreen: (NotePanel) -> Bool = { window in
+        guard window.windowNumber > 0 else { return false }
+        let id = CGWindowID(window.windowNumber)
+        guard let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]]
+        else { return window.isOnActiveSpace }
+        return windows.first?[kCGWindowIsOnscreen as String] as? Bool == true
+    }
+    private let edits = UndoManager()
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { edits }
+    private var visibilityCheck: DispatchWorkItem?
+    var presented: Bool {
+        panel.isVisible && !panel.isMiniaturized && !NSApp.isHidden &&
+            (visibilityCheck != nil || onScreen(panel))
+    }
     private let preferences: UserDefaults?
     private static let themeKey = "noteDarkAppearance"
     let editor = Editor()
@@ -114,6 +132,7 @@ final class NoteController: NSObject, NSWindowDelegate {
         editor.onHide = { [weak self] in self?.hide() }
         editor.onQuit = { [weak self] in self?.onQuit() }
         panel.foldByEscape = editor.onFold
+        panel.hideNote = editor.onHide
         surface.layoutSubtreeIfNeeded()
     }
     func action(_ action: NoteAction) {
@@ -165,7 +184,7 @@ final class NoteController: NSObject, NSWindowDelegate {
     }
     func display(_ page: NSView) {
         closeColors()
-        if folded { setFolded(false) }
+        if !presented || folded { show() }
         panel.makeFirstResponder(nil)
         surface.showingPage = true
         editor.isHidden = true
@@ -250,11 +269,65 @@ final class NoteController: NSObject, NSWindowDelegate {
     }
     func windowDidMove(_ n: Notification) { remember() }
     func windowDidResize(_ n: Notification) { remember() }
-    func show() {
+    func show(on screen: NSScreen? = nil, focus: Bool = false) {
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+        if panel.isMiniaturized { panel.deminiaturize(nil) }
         if folded { setFolded(false) }
+        if let screen = screen ?? panel.screen ?? AppDelegate.currentScreen {
+            let area = screen.visibleFrame
+            var rect = panel.frame
+            if panel.screen != screen {
+                rect.origin = NSPoint(x: area.maxX - rect.width - 28, y: area.maxY - rect.height - 34)
+            }
+            let target = Self.fit(rect, in: area)
+            if panel.frame != target { panel.setFrame(target, display: true) }
+        }
         panel.orderFrontRegardless()
+        if focus {
+            panel.makeKey()
+            panel.makeFirstResponder(editor)
+        }
+        // 刚发出显示请求时，窗口服务器可能还没完成首帧。等它更新后只检查一次。
+        visibilityCheck?.cancel()
+        let check = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.visibilityCheck = nil
+            guard !self.panel.isMiniaturized, !NSApp.isHidden, !self.folded,
+                  !self.onScreen(self.panel) else { return }
+            self.replacePanel()
+        }
+        visibilityCheck = check
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: check)
+    }
+    private func replacePanel() {
+        // 保留原来的编辑器、选区和未保存内容，只更换失效的窗口。
+        closeColors()
+        if editor.hasMarkedText() { editor.unmarkText() }
+        let old = panel
+        let content = old.contentView
+        let wasKey = old.isKeyWindow
+        let responder = old.firstResponder as? NSView
+        let next = NotePanel(rect: old.frame, border: old.border)
+        next.appearance = old.appearance
+        next.beforeInput = old.beforeInput
+        next.foldByEscape = old.foldByEscape
+        next.hideNote = old.hideNote
+        next.handleEscape = old.handleEscape
+        old.delegate = nil
+        old.contentView = nil
+        old.close()
+        panel = next
+        next.contentView = content
+        next.delegate = self
+        next.initialFirstResponder = editor
+        surface.layoutSubtreeIfNeeded()
+        next.orderFrontRegardless()
+        if wasKey { next.makeKey() }
+        if let responder, responder.window === next { next.makeFirstResponder(responder) }
     }
     func hide() {
+        visibilityCheck?.cancel()
+        visibilityCheck = nil
         closeColors()
         dismissPage()
         panel.makeFirstResponder(nil)
